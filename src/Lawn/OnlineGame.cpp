@@ -665,8 +665,10 @@ void LawnApp::UpdateOnlineRelay()
         const auto type=static_cast<ZombieType>(aMsg.mZombieType);
         const bool boss=(aMsg.mFlags & NetProto::ESCAPED_FLAG_RUN_BOSS)!=0;
         if(aMsg.mRow>=MAX_GRID_SIZE_Y || type<0 || type>=ZombieType::NUM_ZOMBIE_TYPES ||
-            aMsg.mBodyHealth<=0 || (aMsg.mFlags & ~NetProto::ESCAPED_FLAG_RUN_BOSS) ||
-            (boss && type!=ZombieType::ZOMBIE_REDEYE_GARGANTUAR &&
+            aMsg.mBodyHealth<=0 || (aMsg.mFlags & ~NetProto::ESCAPED_ZOMBIE_FLAGS) ||
+            ((aMsg.mFlags & NetProto::ESCAPED_FLAG_BASIC_BOSS_MINION) &&
+                (boss || (type != ZOMBIE_NORMAL && type != ZOMBIE_TRAFFIC_CONE && type != ZOMBIE_PAIL))) ||
+            (boss && type!=ZombieType::ZOMBIE_NORMAL && type!=ZombieType::ZOMBIE_REDEYE_GARGANTUAR &&
                 type!=ZombieType::ZOMBIE_FOOTBALL && type!=ZombieType::ZOMBIE_ZAMBONI)) {
             mOnlineSession->TakePendingEscapedZombie(aMsg);
             NetworkLog("[net] rejected invalid relayed zombie: row %u type %u hp %d",

@@ -40,6 +40,17 @@ public:
     }
 };
 
+namespace {
+class RoomButton : public MobileStoneButton {
+public:
+    using MobileStoneButton::MobileStoneButton;
+    void Draw(Sexy::Graphics* g) override {
+        OnlineRoomLayout::DrawRoomButton(g,Sexy::Rect(0,0,mWidth,mHeight),mLabel.c_str(),
+            !mDisabled,(mIsDown&&mIsOver)||mInverted);
+    }
+};
+}
+
 OnlineDialog::OnlineDialog(LawnApp* app)
     : Dialog(nullptr, nullptr, DIALOG_ONLINE, true, "", "", "", BUTTONS_NONE), mApp(app)
 {
@@ -60,7 +71,7 @@ OnlineDialog::OnlineDialog(LawnApp* app)
     Sexy::MkDir(Sexy::GetAppDataFolder()+"userdata");
     RelayNodes::SetCatalogCachePath(Sexy::GetAppDataFolder()+"userdata/relay-nodes.bin");
     auto button = [&](int id, const char* text, int x, int y, int width) {
-        auto b = std::make_unique<MobileStoneButton>(id, this);
+        auto b=std::make_unique<RoomButton>(id,this);
         b->mLabel = text; b->SetFont(ModText::FontFor(Sexy::FONT_DWARVENTODCRAFT18, 24));
         b->SetLabelColor(Sexy::Color(245, 230, 165)); b->SetLabelHiliteColor(Sexy::Color::White); b->SetBkgColor(Sexy::Color(37, 83, 55));
         b->Resize(x, y, width, 46); AddWidget(b.get()); mButtons.push_back(std::move(b));
@@ -76,13 +87,13 @@ OnlineDialog::OnlineDialog(LawnApp* app)
     place(8,ModText::Tr("队友","Seats"),Seats());
     place(6,ModText::Tr("返回","Back"),Close());
     place(7,ModText::Tr("开始游戏","Start game"),Start());
-    place(20,ModText::Tr("一键匹配","Find a team"),Sexy::Rect(48,398,664,46));
+    place(20,ModText::Tr("一键匹配","Find a team"),Match(mPage));
     place(9,ModText::Tr("公开房间","Public rooms"),Sexy::Rect(40,480,260,46));
     place(10,ModText::Tr("最近记录","Recent runs"),Sexy::Rect(552,34,168,42));
     place(19,ModText::Tr("观众","Spectators"),Sexy::Rect(390,34,150,42));
     place(11,ModText::Tr("公开房间：开","Public: on"),Sexy::Rect(480,440,232,32));
-    place(12,ModText::Tr("单人与局域网游戏","Solo / LAN game"),LocalPage());
-    place(13,ModText::Tr("在线房间","Online rooms"),ServerPage());
+    place(12,ModText::Tr("单人与局域网游戏","Solo / LAN game"),LocalPage(mPage));
+    place(13,ModText::Tr("在线房间","Online rooms"),ServerPage(mPage));
     place(15,ModText::Tr("粘贴加入","Paste & join"),Paste());
     place(16,ModText::Tr("复制房号","Copy code"),CopyCode());
     place(17,ModText::Tr("复制邀请","Copy invite"),CopyInvite());
@@ -133,10 +144,17 @@ void OnlineDialog::Update()
     const bool allocating=(mAllocator.state==RelayNodes::Allocator::LOADING||mCreation.Active()||mJoinLookup.loading||mStartingLocalHost||mTransfer.Busy());
     const bool local=!active&&mPage==OnlineRoomLayout::LOCAL;
     const bool server=!active&&mPage==OnlineRoomLayout::SERVER;
+    const bool offerMatch=!active&&OnlineRoomLayout::OffersMatch(mPage);
+    const bool matchRoom=active&&session.mMatchMode>=0;
     for (auto& b : mButtons) {
         if(b->mId==15){b->SetVisible(local||server);b->SetDisabled(allocating||mTransfer.Busy());b->Resize(local?Sexy::Rect(536,442,176,38):OnlineRoomLayout::Paste());}
         if(b->mId>=16&&b->mId<=18){b->SetVisible(active&&session.IsRelay()&&!session.GetRoomCode().empty());b->SetDisabled(mTransfer.Busy());}
-        if(b->mId==20){const bool matchRoom=active&&session.mMatchMode>=0;b->SetVisible(server||matchRoom);b->SetDisabled((!server&&!matchRoom)||allocating);b->Resize(matchRoom?Sexy::Rect(480,440,232,32):Sexy::Rect(48,398,664,46));b->mLabel=matchRoom?ModText::Tr("匹配规则","Matching rules"):ModText::Tr("一键匹配","Find a team");}
+        if(b->mId==20) {
+            b->SetVisible(offerMatch||matchRoom);
+            b->SetDisabled((!offerMatch&&!matchRoom)||allocating);
+            b->Resize(matchRoom?OnlineRoomLayout::MatchRules():OnlineRoomLayout::Match(mPage));
+            b->mLabel=matchRoom?ModText::Tr("匹配规则","Matching rules"):ModText::Tr("一键匹配","Find a team");
+        }
         if(b->mId==3)b->mLabel=allocating?ModText::Tr("正在连接…","Connecting..."):ModText::Tr("创建房间","Create room");
         if(b->mId==19){
             b->SetVisible(active&&session.SharedRoom());
@@ -144,7 +162,10 @@ void OnlineDialog::Update()
             b->SetDisabled(!mRoomSelection.Enabled(&session));
         }
         if(b->mId==9){b->SetVisible(server);b->SetDisabled(!server||allocating);}
-        if(b->mId==12||b->mId==13)b->SetVisible(!active);
+        if(b->mId==12||b->mId==13) {
+            b->SetVisible(!active);
+            b->Resize(b->mId==12?OnlineRoomLayout::LocalPage(mPage):OnlineRoomLayout::ServerPage(mPage));
+        }
         if(b->mId==14){
             b->SetVisible(local||(active&&session.IsRelay()&&!session.IsPrivateRoom()&&!mApp->mBoard));
             b->Resize(active?Sexy::Rect(40,440,420,32):OnlineRoomLayout::Solo());
@@ -192,8 +213,7 @@ void OnlineDialog::Draw(Sexy::Graphics* g)
     if(!RoomPresentation::Active(s)) {
         for(auto* edit:{mAddress.get(),mCode.get()}) {
             if(!edit->mVisible)continue;
-            DrawEditBox(g,edit);
-            if(edit->mHasFocus){g->SetColor(Sexy::Color(245,230,165));g->DrawRect(edit->mX-9,edit->mY-5,edit->mWidth+18,edit->mHeight+10);}
+            OnlineRoomLayout::DrawRoomField(g,Sexy::Rect(edit->mX,edit->mY,edit->mWidth,edit->mHeight),edit->mHasFocus);
         }
     }
 }
@@ -229,7 +249,16 @@ void OnlineDialog::ButtonDepress(int id)
         if(retry)app->RetryOnlineLevel();else app->ShowRunMenu();return;
     }
     mConfirmSolo=false;
-    if(id==20){if((!RoomPresentation::Active(app->mOnlineSession.get())||app->mOnlineSession->mMatchMode>=0)&&mPage==OnlineRoomLayout::SERVER&&mAllocator.state!=RelayNodes::Allocator::LOADING&&!mCreation.Active()&&!mJoinLookup.loading)app->AddDialog(DIALOG_MATCHMAKING,new MatchmakingDialog(app));return;}
+    if(id==20) {
+        const auto button=std::find_if(mButtons.begin(),mButtons.end(),[](const auto& b){return b->mId==20;});
+        if(button!=mButtons.end()&&(*button)->mVisible&&!(*button)->mDisabled&&!app->GetDialog(DIALOG_MATCHMAKING)) {
+            auto* dialog=new MatchmakingDialog(app);
+            app->CenterDialog(dialog,dialog->mWidth,dialog->mHeight);
+            app->AddDialog(DIALOG_MATCHMAKING,dialog);
+            app->mWidgetManager->SetFocus(dialog);
+        }
+        return;
+    }
     if(id==9){if(!RoomPresentation::Active(app->mOnlineSession.get())&&mPage==OnlineRoomLayout::SERVER&&(mAllocator.state!=RelayNodes::Allocator::LOADING&&!mCreation.Active()&&!mJoinLookup.loading))
         app->AddDialog(DIALOG_ROOM_DIRECTORY,new RoomDirectoryDialog(app));
         return;}

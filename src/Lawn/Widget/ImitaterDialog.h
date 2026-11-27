@@ -29,6 +29,8 @@ class ToolTipWidget;
 class ImitaterDialog : public LawnDialog
 {
 public:
+    SeedType mPendingImitation = SEED_NONE;
+    void ChooseImitation(SeedType target, unsigned char form);
 	std::unique_ptr<ToolTipWidget> mToolTip;
 	SeedType                mToolTipSeed;
 

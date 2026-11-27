@@ -215,6 +215,7 @@ public:
 	bool                    mIsAsleep;
 	bool                    mIsOnBoard;
 	bool                    mHighlighted;
+	unsigned char mRunImitationForm = 0;
 	// PC build 44 effect state; serialized explicitly by the portable save path.
 	ZombieID mExtraTanglekelpIDs[2] = {};
 	int32_t mExtraTanglekelpCount = 0;
@@ -263,6 +264,7 @@ public:
 	int                     GetDamageRangeFlags(PlantWeapon thePlantWeapon = PlantWeapon::WEAPON_PRIMARY);
 	Rect                    GetPlantRect();
 	Rect                    GetPlantAttackRect(PlantWeapon thePlantWeapon = PlantWeapon::WEAPON_PRIMARY);
+	Rect                    GetSpikeContactRect() const;
 	Zombie*                 FindSquashTarget();
 	void                    UpdateSquash();
 	bool         NotOnGround();

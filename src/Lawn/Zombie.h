@@ -75,7 +75,10 @@ class Zombie : public GameObject
 {
 public:
     static const int RUN_BOSS_MARKER = -1;
-    static const int CHOMPER_COPY_MARKER = -2; // fixed PC marker
+    static const int CHOMPER_COPY_MARKER = -2;
+    static const int BASIC_BOSS_MINION_MARKER = -3;
+    static const int FOOTBALL_HELM_HEALTH = 1400;
+    static const int REDEYE_BODY_HEALTH = 6000; // fixed PC marker
 
 	enum
 	{
@@ -113,6 +116,7 @@ public:
 	int32_t                         mTargetCol;
 	float                           mAltitude;
 	bool                            mHitUmbrella;
+	unsigned char mRunImitationForm = 0;
 	Rect                            mZombieRect;
 	Rect                            mZombieAttackRect;
 	int32_t                         mChilledCounter;

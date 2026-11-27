@@ -58,6 +58,7 @@ public:
 	float                   mAccZ;
 	float                   mShadowY;
 	bool                    mDead;
+	unsigned char mRunImitationTorch = 0;
 	int32_t                 mAnimTicksPerFrame;
 	ProjectileMotion        mMotionType;
 	ProjectileType          mProjectileType;
@@ -77,6 +78,7 @@ public:
 	ZombieID mPricklyHitIds[16] = {};
 	int32_t mPricklyHitCount = 0;
 	bool mRunIceSource=false, mRunCactusSource=false, mRunScaredySource=false;
+	unsigned char mRunImitationForm = 0;
 	int32_t mRunCrystalDamage=0;
     // @pvz-online: source-isolated purple abilities with bounded hit history.
     SeedType mRunSourceSeed = SeedType::SEED_NONE;

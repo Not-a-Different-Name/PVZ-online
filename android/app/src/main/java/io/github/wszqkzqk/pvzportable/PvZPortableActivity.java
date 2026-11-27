@@ -48,7 +48,34 @@ public class PvZPortableActivity extends SDLActivity {
     public int roomClipboardStatus(int id) { return mRoomClipboard.status(id); }
     public String takeRoomClipboardText(int id) { return mRoomClipboard.text(id); }
     public void finishRoomClipboard(int id) { mRoomClipboard.finish(id); }
-    private static native void nativePrivateBackground(boolean background);
+    private static native void nativeOnlineBackground(boolean background);
+    private boolean mOnlineKeepAliveRequested;
+    private boolean mOnlineKeepAliveStarted;
+
+    public void setOnlineKeepAlive(boolean active) {
+        runOnUiThread(() -> {
+            if (isDestroyed() || (active && isFinishing())) return;
+            mOnlineKeepAliveRequested = active;
+            updateOnlineKeepAlive();
+        });
+    }
+
+    private void updateOnlineKeepAlive() {
+        if (mOnlineKeepAliveRequested == mOnlineKeepAliveStarted) return;
+        Intent service = new Intent(this, OnlineKeepAliveService.class);
+        if (mOnlineKeepAliveRequested) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service);
+                else startService(service);
+                mOnlineKeepAliveStarted = true;
+            } catch (IllegalStateException | SecurityException problem) {
+                Log.w(TAG, "Could not start online keep-alive service", problem);
+            }
+        } else {
+            stopService(service);
+            mOnlineKeepAliveStarted = false;
+        }
+    }
 
     public void startLanHost(int port) { runOnUiThread(() -> LanHostController.start(this, port)); }
     public int getLanHostPort() { return LanHostController.poll(); }
@@ -56,12 +83,13 @@ public class PvZPortableActivity extends SDLActivity {
     public void stopLanHost() { runOnUiThread(LanHostController::stop); }
 
     @Override protected void onPause() {
-        if (mLanNativeReady) nativePrivateBackground(true);
+        if (mLanNativeReady) nativeOnlineBackground(true);
         super.onPause();
     }
     @Override protected void onResume() {
-        if (mLanNativeReady) nativePrivateBackground(false);
+        if (mLanNativeReady) nativeOnlineBackground(false);
         super.onResume();
+        updateOnlineKeepAlive();
     }
 
     @Override
@@ -79,7 +107,7 @@ public class PvZPortableActivity extends SDLActivity {
 
         super.onCreate(savedInstanceState);
         mLanNativeReady = true;
-        nativePrivateBackground(false);
+        nativeOnlineBackground(false);
         hideSystemUI();
         setupImeLayoutAdjustment();
 
@@ -105,6 +133,8 @@ public class PvZPortableActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        mOnlineKeepAliveRequested = false;
+        updateOnlineKeepAlive();
         mRoomClipboard.clear();
         if (isFinishing()) LanHostController.stop();
         if (mBackCallback != null) {

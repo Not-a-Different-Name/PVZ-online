@@ -1,3 +1,4 @@
+#include "../Run/RunImitation.h"
 #include "../TeamPlay.h"
 #include "../CoopPlay.h"
 /*
@@ -177,6 +178,7 @@ SeedChooserScreen::SeedChooserScreen()
 		aChosenSeed.mRefreshCounter = 0;
 		aChosenSeed.mRefreshing = false;
 		aChosenSeed.mImitaterType = SEED_NONE;
+		aChosenSeed.mRunImitationForm = 0;
 		aChosenSeed.mCrazyDavePicked = false;
 	}
 	if (mBoard->mCutScene->IsSurvivalRepick())
@@ -407,6 +409,7 @@ void SeedChooserScreen::Draw(Graphics* g)
 				aPosX -= mX;
 				aPosY -= mY;
 			}
+			RunImitation::Scope copy(mApp->GetRunState(), aChosenSeed.mImitaterType, aChosenSeed.mRunImitationForm);
 			DrawSeedPacket(g, aPosX, aPosY, aChosenSeed.mSeedType, aChosenSeed.mImitaterType, 0, aGrayed ? 115 : 255, true, false);
 		}
 	}
@@ -418,6 +421,7 @@ void SeedChooserScreen::Draw(Graphics* g)
 		ChosenSeedState aSeedState = aChosenSeed.mSeedState;
 		if (mApp->HasSeedType(aSeedType) && (aSeedState == SEED_FLYING_TO_BANK || aSeedState == SEED_FLYING_TO_CHOOSER))
 		{
+			RunImitation::Scope copy(mApp->GetRunState(), aChosenSeed.mImitaterType, aChosenSeed.mRunImitationForm);
 			DrawSeedPacket(g, aChosenSeed.mX, aChosenSeed.mY, aChosenSeed.mSeedType, aChosenSeed.mImitaterType, 0, 255, true, false);
 		}
 	}
@@ -491,6 +495,7 @@ void SeedChooserScreen::LandFlyingSeed(ChosenSeed& theChosenSeed)
 		{
 			theChosenSeed.mSeedState = SEED_PACKET_HIDDEN;
 			theChosenSeed.mImitaterType = SEED_NONE;
+			theChosenSeed.mRunImitationForm = 0;
 			UpdateImitaterButton();
 		}
 	}
@@ -1129,6 +1134,7 @@ void SeedChooserScreen::CloseSeedChooser()
 		SeedType aSeedType = FindSeedInBank(anIndex);
 		ChosenSeed& aChosenSeed = mChosenSeeds[aSeedType];
 		SeedPacket& aSeedPacket = mBoard->mSeedBank->mSeedPackets[anIndex];
+        RunImitation::Scope copy(mApp->GetRunState(), aChosenSeed.mImitaterType, aChosenSeed.mRunImitationForm);
 		aSeedPacket.SetPacketType(aSeedType, aChosenSeed.mImitaterType);
 		if (aChosenSeed.mRefreshing)
 		{

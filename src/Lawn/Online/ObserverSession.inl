@@ -28,11 +28,12 @@ void NetSession::ObserverV2Tick(){
  if(IsRelay()&&((!mObserverRelay&&now-mObserverQueryAt>=2000)||(mObserverP2PEnabled&&mPunchAdvertised&&now-mObserverQueryAt>=25000))){uint8_t p[4];ObserverWireV2::Put32(p,ObserverRevision);SendRaw(0xF023,p,4);mObserverQueryAt=now;}
  TickObserverDirect(now);
  if(mObserverWatch){
-  if(!CanWatchSeat(mWatchTargetSeat)||(!mObserverReceived&&now-mObserverPendingAt>=60000)){
+  const bool slowRoleChange = mObserverPendingAt < mWatchRoleGraceUntil;
+  if(!CanWatchSeat(mWatchTargetSeat)||(!mObserverReceived&&now-mObserverPendingAt>=(slowRoleChange ? 120000u : 60000u))){
    EndWatch(true);mWatchEndPending=WatchEnd::TIMEOUT;
   }else if(mObserverReceived && now-mObserverRequestAt>=5000 && (SupportsWatchRoom() || mTransport==Transport::DIRECT)){
    BeginWatch(mWatchTargetSeat);
-  }else if(!mObserverReceived&&now-mObserverLast>=12000){
+  }else if(!mObserverReceived&&now-mObserverLast>=(slowRoleChange ? 30000u : 12000u)){
    if(mObserverTries>=3){EndWatch(true);mWatchEndPending=WatchEnd::TIMEOUT;}
    else if(!ObserverRequestCooldown()){
     const auto start=mObserverPendingAt;const auto tries=mObserverTries;const auto seat=mWatchTargetSeat;

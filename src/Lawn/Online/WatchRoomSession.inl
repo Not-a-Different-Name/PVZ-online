@@ -24,7 +24,9 @@ bool NetSession::SendSharedRole(uint8_t op,uint8_t value,uint32_t request) {
 
 bool NetSession::SetRoomRole(uint8_t role) {
     if(role>WatchRoom::Watch || (role==WatchRoom::Watch && IsHostSeat()))return false;
-    return SendSharedRole(WatchRoom::SetRole,role,++mWatchRequest);
+    if (!SendSharedRole(WatchRoom::SetRole,role,++mWatchRequest)) return false;
+    if (role == WatchRoom::Watch) mWatchRoleGraceUntil = ObserverNow() + 90000;
+    return true;
 }
 
 void NetSession::HandleSharedRoster(const uint8_t* bytes,int size) {
@@ -99,6 +101,7 @@ void NetSession::HandleSharedRoster(const uint8_t* bytes,int size) {
         return;
     }
     if(!wasObserver) {
+        mWatchRoleGraceUntil = ObserverNow() + 90000;
         EndWatch(true);EndPreparation();DiscardLevelPackets();ClearSwapState();
         mFlowDeferred=mFlowStartPending=false;
         mSharedRoomEntry=true;

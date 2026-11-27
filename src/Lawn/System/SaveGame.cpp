@@ -1,3 +1,4 @@
+#include "../Run/RunImitation.h"
 #include "Lawn/Observer/ObserverIsolation.h"
 #include "../Run/RunSpeciesRuntime.h"
 /*
@@ -109,7 +110,8 @@ enum SaveChunkTypeV4
 	SAVE4_CHUNK_ZOMBIE_CONTROL = 104,
     SAVE4_CHUNK_BUILD51_EFFECTS = 105,
     SAVE4_CHUNK_RELAY_MARKS = 106,
-    SAVE4_CHUNK_PURPLE_EFFECTS = 107
+    SAVE4_CHUNK_PURPLE_EFFECTS = 107,
+    SAVE4_CHUNK_IMITATION = 108
 };
 
 static constexpr const uint32_t SAVE4_CHUNK_VERSION = 1U;
@@ -725,6 +727,7 @@ static void SyncSeedPacketTailPortable(PortableSaveContext& theContext, SeedPack
 	theContext.SyncInt32(thePacket.mOffsetX);
 	SyncEnum32(theContext, thePacket.mPacketType);
 	SyncEnum32(theContext, thePacket.mImitaterType);
+    if (theContext.mReading) thePacket.mRunImitationForm = 0;
 	theContext.SyncInt32(thePacket.mSlotMachineCountDown);
 	SyncEnum32(theContext, thePacket.mSlotMachiningNextSeed);
 	theContext.SyncFloat(thePacket.mSlotMachiningPosition);
@@ -2112,10 +2115,36 @@ static void SyncPurpleEffectsPortable(PortableSaveContext& context, Board* board
     });
 }
 
+static void SyncImitationForm(PortableSaveContext& context, unsigned char& form)
+{
+    int32_t value = RunImitation::Valid(form);
+    context.SyncInt32(value);
+    if (context.mReading)
+        form = value == RunImitation::Primary || value == RunImitation::Alternate ? static_cast<unsigned char>(value) : 0;
+}
+
+static void SyncImitationPortable(PortableSaveContext& context, Board* board)
+{
+    for (auto& packet : board->mSeedBank->mSeedPackets)
+        SyncImitationForm(context, packet.mRunImitationForm);
+    SyncRunEffectArray(context, board->mPlants, [](PortableSaveContext& c, Plant& plant) {
+        SyncImitationForm(c, plant.mRunImitationForm);
+    });
+    SyncRunEffectArray(context, board->mProjectiles, [](PortableSaveContext& c, Projectile& shot) {
+        SyncImitationForm(c, shot.mRunImitationForm);
+        SyncImitationForm(c, shot.mRunImitationTorch);
+    });
+    SyncRunEffectArray(context, board->mZombies, [](PortableSaveContext& c, Zombie& zombie) {
+        SyncImitationForm(c, zombie.mRunImitationForm);
+    });
+}
+
 static ChunkSyncFn GetChunkSyncFn(uint32_t theChunkType)
 {
 	switch (theChunkType)
 	{
+	case SAVE4_CHUNK_IMITATION:
+        return SyncImitationPortable;
 	case SAVE4_CHUNK_PURPLE_EFFECTS:
         return SyncPurpleEffectsPortable;
 	case SAVE4_CHUNK_RELAY_MARKS:
@@ -3057,6 +3086,8 @@ bool LawnSaveGame(Board* theBoard, const std::string& theFilePath)
     if (!WriteChunkV4(aPayload, SAVE4_CHUNK_BUILD51_EFFECTS, theBoard)) return false;
     if (!WriteChunkV4(aPayload, SAVE4_CHUNK_RELAY_MARKS, theBoard)) return false;
     if (!WriteChunkV4(aPayload, SAVE4_CHUNK_PURPLE_EFFECTS, theBoard)) return false;
+    if (theBoard->mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_ALL) > 0 &&
+        !WriteChunkV4(aPayload, SAVE4_CHUNK_IMITATION, theBoard)) return false;
 
 	SaveFileHeaderV4 aHeader{};
 	memcpy(aHeader.mMagic, SAVE_FILE_MAGIC_V4, sizeof(aHeader.mMagic));

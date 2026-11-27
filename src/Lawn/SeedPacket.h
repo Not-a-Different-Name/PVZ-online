@@ -41,6 +41,7 @@ public:
 	float               mSlotMachiningPosition;
 	bool                mActive;
 	bool                mRefreshing;
+	unsigned char mRunImitationForm = 0;
 	int32_t             mTimesUsed;
 
 public:

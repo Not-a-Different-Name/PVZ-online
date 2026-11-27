@@ -1,3 +1,4 @@
+#include "Run/RunImitation.h"
 #include "Run/RunStacking.h"
 #include "Run/TeamAttackContext.h"
 /*
@@ -29,6 +30,7 @@
 #include "Run/RunDotEffects.h"
 #include "Run/RunWaveHitPacking.h"
 #include "Run/RunBuffs.h"
+#include "Run/RunPlantTraits.h"
 #include "../LawnApp.h"
 #include "../Resources.h"
 #include "../GameConstants.h"
@@ -56,10 +58,11 @@ constinit const ProjectileDefinition gProjectileDefinition[] = {
 	{ .mProjectileType = ProjectileType::PROJECTILE_ZOMBIE_PEA, .mImageRow = 0, .mDamage = 20 }
 };
 
-static int KindlingFireballDamage(LawnApp* theApp, ProjectileType theType, int theBaseDamage)
+static int KindlingFireballDamage(const Projectile* shot, int theBaseDamage)
 {
-	if (theType != ProjectileType::PROJECTILE_FIREBALL) return theBaseDamage;
-	return (int)(theBaseDamage * theApp->RunPlantUpgradeMul(SeedType::SEED_TORCHWOOD) + 0.5f);
+	if (shot->mProjectileType != PROJECTILE_FIREBALL) return theBaseDamage;
+    RunImitation::Scope copy(shot->mApp->GetRunState(), SEED_TORCHWOOD, shot->mRunImitationTorch);
+	return (int)(theBaseDamage * shot->mApp->RunPlantUpgradeMul(SEED_TORCHWOOD) + 0.5f);
 }
 
 // @pvz-online: use pre-impact body HP, not armor, and cap before any damage multipliers.
@@ -143,6 +146,8 @@ void Projectile::ProjectileInitialize(int theX, int theY, int theRenderOrder, in
 	mRunScaredySource = false;
 	mRunCrystalDamage = 0;
     mRunSourceSeed = SeedType::SEED_NONE;
+    mRunImitationForm = 0;
+    mRunImitationTorch = 0;
     mRunHuntHitsLeft = 0;
     mRunLaunchDelay = 0;
     mRunIceWave = false;
@@ -460,6 +465,12 @@ void Projectile::CheckForHighGround()
 	}
 }
 
+static bool HasFlameSplash(const Projectile* shot)
+{
+    RunImitation::Scope copy(shot->mApp->GetRunState(), SEED_TORCHWOOD, shot->mRunImitationTorch);
+    return shot->mApp->RunPlantBuff2Count(SEED_TORCHWOOD) > 0;
+}
+
 bool Projectile::IsSplashDamage(Zombie* theZombie)
 {
 	if (mProjectileType == ProjectileType::PROJECTILE_FIREBALL && theZombie && theZombie->IsFireResistant())
@@ -525,7 +536,7 @@ bool Projectile::IsZombieHitBySplash(Zombie* theZombie)
 	{
 		// @pvz-online: 第二 buff「烈焰溅射」（火炬树桩 #22，docs/06 §8.6，2★ cap1）：持条时
 		// 火弹溅射判定放行上下各一行（基线只有同排）；不持条行为原样。
-		bool aFlameSplashBuff = mApp->RunPlantBuff2Count(SeedType::SEED_TORCHWOOD) > 0;
+		bool aFlameSplashBuff = HasFlameSplash(this);
 		if (aRowDeviation != 0 && !(aFlameSplashBuff && (aRowDeviation == 1 || aRowDeviation == -1)))
 		{
 			return false;
@@ -543,6 +554,7 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 {
     DamageStats::Source aDamageSource(mApp->mDamageStats, true);
     TeamAttackContext::SeedScope sourceSeed(mRunSourceSeed);
+    RunImitation::Scope copy(mApp->GetRunState(), mRunSourceSeed, mRunImitationForm);
 	const ProjectileDefinition& aProjectileDef = GetProjectileDef();
 
 	int aZombiesGetSplashed = 0;
@@ -560,7 +572,7 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 	int aOriginalDamage = (int)(aProjectileDef.mDamage * mApp->RunBuffMul(RUN_BUFF_FIREPOWER) + 0.5f);
 	// @pvz-online: 单株升级「Kindling」（火炬树桩）：火弹再乘单株乘数（helper 注释），
 	// 后面的溅射 1/3 递减与上限换算都从放大后的基数推，比例不变。
-	aOriginalDamage = KindlingFireballDamage(mApp, mProjectileType, aOriginalDamage);
+	aOriginalDamage = KindlingFireballDamage(this, aOriginalDamage);
 	// @pvz-online: 「重投」原挂此处，2026-10-10 实机修复挪走——卷心菜弹不是溅射弹
 	//（IsSplashDamage 只认西瓜/冰西瓜/火弹），这条路径对卷心菜零执行；现挂 DoImpact
 	// 单发分支（见该处注释）。
@@ -573,7 +585,7 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 	}
 	// @pvz-online: 第二 buff「烈焰溅射」（火炬树桩 #22，docs/06 §8.6，2★ cap1）：持条时火弹
 	// 溅射每只都吃满原伤 1/3，不再按总上限（原伤）摊薄；不持条走基线摊薄。
-	bool aFlameSplashBuff = mProjectileType == ProjectileType::PROJECTILE_FIREBALL && mApp->RunPlantBuff2Count(SeedType::SEED_TORCHWOOD) > 0;
+	bool aFlameSplashBuff = mProjectileType == ProjectileType::PROJECTILE_FIREBALL && HasFlameSplash(this);
 	int aSplashDamageAmount = aSplashDamage * aZombiesGetSplashed;
 	if (!aColdBurst && !aFlameSplashBuff && aSplashDamageAmount > aMaxSplashDamageAmount)
 	{
@@ -600,8 +612,88 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 	}
 }
 
+static void TryRelayLob(Projectile* shot)
+{
+    if (shot->mTargetZombieID == ZOMBIEID_NULL ||
+        !RunPlantTraits::IsLobberProjectile(shot->mProjectileType) ||
+        (shot->mApp->RunExtraBuffCount(RUN_BUFF2_UMBRELLA_RELAY) == 0 &&
+         shot->mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_ALL) == 0))
+        return;
+
+    Board* board = shot->mBoard;
+    Zombie* oldTarget = board->ZombieTryToGet(shot->mTargetZombieID);
+    if (oldTarget && !oldTarget->IsDeadOrDying() && oldTarget->EffectedByDamage(shot->mDamageRangeFlags))
+        return;
+
+    const int col = board->PixelToGridX(shot->mPosX, shot->mPosY);
+    if (col < 0 || col >= MAX_GRID_SIZE_X)
+        return;
+    Plant* umbrella = nullptr;
+    Plant* candidate = nullptr;
+    while (board->IteratePlants(candidate))
+    {
+        if (candidate->mSeedType != SEED_UMBRELLA || candidate->NotOnGround() ||
+            abs(candidate->mPlantCol - col) > 1 || abs(candidate->mRow - shot->mRow) > 1 ||
+            RunPlantTraits::RollingBowling(shot->mApp, candidate->mSeedType))
+            continue;
+        RunImitation::Scope copy(shot->mApp->GetRunState(), SEED_UMBRELLA, candidate->mRunImitationForm);
+        if (shot->mApp->RunExtraBuffCount(RUN_BUFF2_UMBRELLA_RELAY) > 0)
+        {
+            umbrella = candidate;
+            break;
+        }
+    }
+    if (!umbrella) return;
+
+    Zombie* best = nullptr;
+    float bestDistance = 0.0f;
+    Zombie* zombie = nullptr;
+    while (board->IterateZombies(zombie))
+    {
+        if (zombie->IsDeadOrDying() || !zombie->EffectedByDamage(shot->mDamageRangeFlags))
+            continue;
+        const Rect hitbox = zombie->GetZombieRect();
+        const float x = hitbox.mX + hitbox.mWidth * 0.5f;
+        if (x < 0.0f || x >= BOARD_WIDTH)
+            continue;
+        const float dx = x - shot->mPosX;
+        const float dy = hitbox.mY - shot->mPosY;
+        const float distance = dx * dx + dy * dy;
+        if (!best || distance < bestDistance)
+        {
+            best = zombie;
+            bestDistance = distance;
+        }
+    }
+    if (!best)
+        return;
+
+    if (umbrella->mState != STATE_UMBRELLA_TRIGGERED && umbrella->mState != STATE_UMBRELLA_REFLECTING)
+    {
+        shot->mApp->PlayFoley(FOLEY_UMBRELLA);
+        umbrella->DoSpecial();
+    }
+    // No second bounce, even if the new target falls before impact.
+    shot->mTargetZombieID = ZOMBIEID_NULL;
+    if (best->mZombieType != ZOMBIE_BOSS)
+        shot->mRow = best->mRow;
+
+    constexpr float flight = 72.0f;
+    const Rect shotRect = shot->GetProjectileRect();
+    const float collisionOffset = shotRect.mX - shot->mX + shotRect.mWidth * 0.5f;
+    const float targetX = best->ZombieTargetLeadX(flight) - collisionOffset;
+    const float targetY = board->GetPosYBasedOnRow(targetX, shot->mRow);
+    const float landingZ = board->mPlantRow[shot->mRow] == PLANTROW_POOL ? 12.0f : -28.0f;
+    shot->mVelX = (targetX - shot->mPosX) / flight;
+    shot->mVelY = (targetY - shot->mPosY) / flight;
+    shot->mVelZ = (landingZ - shot->mPosZ) / flight - shot->mAccZ * (flight + 1.0f) * 0.5f;
+    shot->mShadowY = targetY + 67.0f;
+    shot->mProjectileAge = 21;
+}
+
 void Projectile::UpdateLobMotion()
 {
+    TryRelayLob(this);
 	if (mProjectileType == ProjectileType::PROJECTILE_COBBIG && mPosZ < -700.0f)
 	{
 		mVelZ = 8.0f;
@@ -973,6 +1065,7 @@ void Projectile::UpdatePurpleWave()
 {
     DamageStats::Source aDamageSource(mApp->mDamageStats, true);
     TeamAttackContext::SeedScope sourceSeed(mRunSourceSeed);
+    RunImitation::Scope copy(mApp->GetRunState(), mRunSourceSeed, mRunImitationForm);
     ++mProjectileAge;
     mPosX += 6.0f;
     mX = (int)mPosX;
@@ -1001,6 +1094,7 @@ void Projectile::DoImpact(Zombie* theZombie)
 {
     DamageStats::Source aDamageSource(mApp->mDamageStats, true);
     TeamAttackContext::SeedScope sourceSeed(mRunSourceSeed);
+    RunImitation::Scope copy(mApp->GetRunState(), mRunSourceSeed, mRunImitationForm);
 	PlayImpactSound(theZombie);
 
 	// @pvz-online: split only original Snow Pea shots; piercing collision dedup prevents repeats.
@@ -1038,7 +1132,7 @@ void Projectile::DoImpact(Zombie* theZombie)
 		int aDamage = (int)((mRunCrystalDamage > 0 ? mRunCrystalDamage : GetProjectileDef().mDamage) * mApp->RunBuffMul(RUN_BUFF_FIREPOWER) + 0.5f);
 		// @pvz-online: 单株升级「Kindling」（火炬树桩）：火弹打抗火僵尸（投石车/冰车等
 		// IsSplashDamage 为假）走这条单发路径，同样乘（helper 注释）。
-		aDamage = KindlingFireballDamage(mApp, mProjectileType, aDamage);
+		aDamage = KindlingFireballDamage(this, aDamage);
 		// @pvz-online: 第二 buff 批 2「重投」（卷心菜投手，docs/06 §8.6 #32）：单发伤害
 		// +50%/层（1★，cap3）。2026-10-10 实机修复（用户报「伤害 buff 不生效」）：旧挂点
 		// 在 DoSplashDamage，而卷心菜弹非溅射弹（IsSplashDamage 只认西瓜/冰西瓜/火弹），
@@ -1232,6 +1326,7 @@ void Projectile::Update()
 {
     DamageStats::Source aDamageSource(mApp->mDamageStats, true);
     TeamAttackContext::SeedScope sourceSeed(mRunSourceSeed);
+    RunImitation::Scope copy(mApp->GetRunState(), mRunSourceSeed, mRunImitationForm);
     // @pvz-online: delayed salvos use the normal cob trajectory once released.
     if (mRunLaunchDelay > 0)
     {

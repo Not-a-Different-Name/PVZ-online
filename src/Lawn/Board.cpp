@@ -1,3 +1,4 @@
+#include "Run/RunImitation.h"
 #include "Run/RunStacking.h"
 #include "Run/RunPlantTraits.h"
 #include <unordered_map>
@@ -2372,7 +2373,7 @@ bool Board::PreparePlantAnimations(SeedType seed, unsigned int count)
 Plant* Board::NewPlant(int theGridX, int theGridY, SeedType theSeedType, SeedType theImitaterType)
 {
     if (RunStacking::Enabled(mApp) && RunStacking::Full(this,theGridX,theGridY,theSeedType==SEED_IMITATER?theImitaterType:theSeedType)) return nullptr;
-	const SeedType animatedType = theSeedType == SEED_IMITATER && RunPlantTraits::AllBowling(mApp, theImitaterType)
+	const SeedType animatedType = theSeedType == SEED_IMITATER && RunPlantTraits::ImitatedBowling(mApp, theImitaterType)
         ? theImitaterType : theSeedType;
     if (!PreparePlantAnimations(animatedType)) return nullptr;
 	Plant* aPlant = mPlants.DataArrayAlloc();
@@ -4151,6 +4152,7 @@ void Board::UpdateToolTip(const HitResult* theHitResult)
 		mToolTip->SetLabel(Plant::GetNameString(aSeedPacket->mPacketType, aSeedPacket->mImitaterType));
 	}
 
+    RunImitation::Scope copy(mApp->GetRunState(), aSeedPacket->mImitaterType, aSeedPacket->mRunImitationForm);
 	int aPlantCost = GetCurrentPlantCost(aSeedPacket->mPacketType, aSeedPacket->mImitaterType);
 	if (mApp->mEasyPlantingCheat)
 	{
@@ -4298,6 +4300,11 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 		return;
 	}
 
+    const int imitaterSlot = mCursorObject->mSeedBankIndex;
+    const bool selectedImitater = mCursorObject->mCursorType == CURSOR_TYPE_PLANT_FROM_BANK &&
+        mCursorObject->mType == SEED_IMITATER && imitaterSlot >= 0 && imitaterSlot < mSeedBank->mNumPackets;
+    RunImitation::Scope copy(mApp->GetRunState(), mCursorObject->mImitaterType,
+        selectedImitater ? mSeedBank->mSeedPackets[imitaterSlot].mRunImitationForm : 0);
 	SeedType aPlantingSeedType = GetSeedTypeInCursor();
 	int aGridX = PlantingPixelToGridX(x, y, aPlantingSeedType);
 	int aGridY = PlantingPixelToGridY(x, y, aPlantingSeedType);
@@ -4489,20 +4496,29 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 
     const bool createsPlant = mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK ||
         mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN;
+    const bool imitaterFromBank = mCursorObject->mCursorType == CURSOR_TYPE_PLANT_FROM_BANK &&
+        mCursorObject->mType == SEED_IMITATER;
+    const bool imitaterColumn = imitaterFromBank && mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_COLUMN) > 0;
+    bool imitaterRows[MAX_GRID_SIZE_Y] = {};
     int mirrorRow = -1;
     if (createsPlant)
     {
         SeedType admissionSeed = mCursorObject->mType;
-        if (admissionSeed == SEED_IMITATER && RunPlantTraits::AllBowling(mApp, mCursorObject->mImitaterType))
+        if (admissionSeed == SEED_IMITATER && RunPlantTraits::ImitatedBowling(mApp, mCursorObject->mImitaterType))
             admissionSeed = mCursorObject->mImitaterType;
         if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK &&
             aPlantingSeedType == SeedType::SEED_KERNELPULT && mApp->IsRunMode() &&
             mApp->RunPlantUpgradeCount(SeedType::SEED_KERNELPULT) > 0) admissionSeed = SeedType::SEED_COBCANNON;
         unsigned int plantCount = 1;
-        if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_COLUMN)
+        if (imitaterColumn || mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_COLUMN)
         {
             for (int row = 0; row < MAX_GRID_SIZE_Y; ++row)
-                if (row != aGridY && CanPlantAt(aGridX, row, aPlantingSeedType) == PlantingReason::PLANTING_OK) ++plantCount;
+            {
+                if (row == aGridY || CanPlantAt(aGridX, row, aPlantingSeedType) != PlantingReason::PLANTING_OK)
+                    continue;
+                imitaterRows[row] = imitaterColumn;
+                ++plantCount;
+            }
         }
         else if (mApp->RunMirrorStacks() > 0)
         {
@@ -4522,7 +4538,10 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	// 无免费种植、非传送带关卡的卡槽植物，判断阳光是否充足：充足则扣除阳光，不足则退出
 	if (!mApp->mEasyPlantingCheat && mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK && !HasConveyorBeltSeedBank())
 	{
-		if (!TakeSunMoney(GetCurrentPlantCost(aPlantingSeedType, SeedType::SEED_NONE)))
+        const int cost = imitaterFromBank && (imitaterColumn || mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_FREE) > 0) ?
+            GetCurrentPlantCost(SEED_IMITATER, mCursorObject->mImitaterType) :
+            GetCurrentPlantCost(aPlantingSeedType, SEED_NONE);
+		if (!TakeSunMoney(cost))
 		{
 			return;
 		}
@@ -4541,58 +4560,63 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	}
 
 	// 升级种植或坚果包扎术等情况时，先将原植物销毁
-	bool aIsAwake = false;
-	int aWakeUpCounter = 0;
-	PlantsOnLawn aPlantOnLawn;
-	GetPlantsOnLawn(aGridX, aGridY, &aPlantOnLawn);
-	Plant* aNormalPlant = aPlantOnLawn.mNormalPlant;
-	Plant* aPumpkinPlant = aPlantOnLawn.mPumpkinPlant;
-    if (!RunPlantTraits::ExplosiveSeaShroomBowling(mApp, aPlantingSeedType) &&
-        !RunPlantTraits::RollingBowling(mApp, aPlantingSeedType) && !RunStacking::Enabled(mApp))
+    // Use the same replacement and support rules for every additional plant in an Imitater column.
+    auto prepareTile = [&](int row, bool& aIsAwake, int& aWakeUpCounter)
     {
-		if (aNormalPlant && aNormalPlant->IsUpgradableTo(aPlantingSeedType))
-		{
-			if (aPlantingSeedType == SeedType::SEED_GLOOMSHROOM)
-			{
-				aIsAwake = !aNormalPlant->mIsAsleep;
-				aWakeUpCounter = aNormalPlant->mWakeUpCounter;
-			}
-			aNormalPlant->Die();
-		}
-		if ((aPlantingSeedType == SeedType::SEED_WALLNUT || aPlantingSeedType == SeedType::SEED_TALLNUT) && aNormalPlant)
-		{
-			if (aNormalPlant->mSeedType == aPlantingSeedType)
-			{
-				aNormalPlant->Die();
-			}
-		}
-		if (aPlantingSeedType == SeedType::SEED_PUMPKINSHELL && aPumpkinPlant)
-		{
-			if (aPumpkinPlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
-			{
-				aPumpkinPlant->Die();
-			}
-		}
-		if (aPlantingSeedType == SeedType::SEED_COBCANNON && !RunPlantTraits::CompactCob(mApp))
-		{
-			Plant* aRightPlant = GetTopPlantAt(aGridX + 1, aGridY, PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
-			if (aRightPlant)
-			{
-				aRightPlant->Die();
-			}
-		}
-		if (aPlantingSeedType == SeedType::SEED_CATTAIL)
-		{
-			if (aPlantOnLawn.mLilypadPlant)
-			{
-				aPlantOnLawn.mLilypadPlant->Die();
-			}
-			if (aNormalPlant)
-			{
-				aNormalPlant->Die();
-			}
-		}
-    }
+        PlantsOnLawn aPlantOnLawn;
+        GetPlantsOnLawn(aGridX, row, &aPlantOnLawn);
+        Plant* aNormalPlant = aPlantOnLawn.mNormalPlant;
+        Plant* aPumpkinPlant = aPlantOnLawn.mPumpkinPlant;
+        if (!RunPlantTraits::ExplosiveSeaShroomBowling(mApp, aPlantingSeedType) &&
+            !RunPlantTraits::RollingBowling(mApp, aPlantingSeedType) && !RunStacking::Enabled(mApp))
+        {
+            if (aNormalPlant && aNormalPlant->IsUpgradableTo(aPlantingSeedType))
+            {
+                if (aPlantingSeedType == SeedType::SEED_GLOOMSHROOM)
+                {
+                    aIsAwake = !aNormalPlant->mIsAsleep;
+                    aWakeUpCounter = aNormalPlant->mWakeUpCounter;
+                }
+                aNormalPlant->Die();
+            }
+            if ((aPlantingSeedType == SeedType::SEED_WALLNUT || aPlantingSeedType == SeedType::SEED_TALLNUT) && aNormalPlant)
+            {
+                if (aNormalPlant->mSeedType == aPlantingSeedType)
+                {
+                    aNormalPlant->Die();
+                }
+            }
+            if (aPlantingSeedType == SeedType::SEED_PUMPKINSHELL && aPumpkinPlant)
+            {
+                if (aPumpkinPlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
+                {
+                    aPumpkinPlant->Die();
+                }
+            }
+            if (aPlantingSeedType == SeedType::SEED_COBCANNON && !RunPlantTraits::CompactCob(mApp))
+            {
+                Plant* aRightPlant = GetTopPlantAt(aGridX + 1, row, PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
+                if (aRightPlant)
+                {
+                    aRightPlant->Die();
+                }
+            }
+            if (aPlantingSeedType == SeedType::SEED_CATTAIL)
+            {
+                if (aPlantOnLawn.mLilypadPlant)
+                {
+                    aPlantOnLawn.mLilypadPlant->Die();
+                }
+                if (aNormalPlant)
+                {
+                    aNormalPlant->Die();
+                }
+            }
+        }
+    };
+    bool aIsAwake = false;
+    int aWakeUpCounter = 0;
+    prepareTile(aGridY, aIsAwake, aWakeUpCounter);
 
 	if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_GLOVE)
 	{
@@ -4632,6 +4656,22 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 			aPlant->mWakeUpCounter = aWakeUpCounter;
 		}
 
+        if (aPlant && imitaterColumn)
+        {
+            for (int row = 0; row < MAX_GRID_SIZE_Y; ++row)
+            {
+                if (!imitaterRows[row]) continue;
+                bool awake = false;
+                int wakeUpCounter = 0;
+                prepareTile(row, awake, wakeUpCounter);
+                if (Plant* extra = AddPlant(aGridX, row, aSpawnType, aSpawnImitater))
+                {
+                    if (awake) extra->SetSleeping(false);
+                    else extra->mWakeUpCounter = wakeUpCounter;
+                }
+            }
+        }
+
 		mSeedBank->mSeedPackets[mCursorObject->mSeedBankIndex].WasPlanted();
 
 		// @pvz-online: 批 A「排山倒海」（2026-10-09）——种下后在上下相邻空格免费补种同款，
@@ -4662,7 +4702,7 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 
 			if (aPlantingSeedType == SeedType::SEED_WALLNUT || aPlantingSeedType == SeedType::SEED_TALLNUT)
 			{
-				aNormalPlant = GetTopPlantAt(aGridX, aRow, PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
+				Plant* aNormalPlant = GetTopPlantAt(aGridX, aRow, PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
 				if (aNormalPlant && aNormalPlant->mSeedType == aPlantingSeedType)
 				{
 					aNormalPlant->Die();
@@ -4670,7 +4710,7 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 			}
 			if (aPlantingSeedType == SeedType::SEED_PUMPKINSHELL)
 			{
-				aPumpkinPlant = GetTopPlantAt(aGridX, aRow, PlantPriority::TOPPLANT_ONLY_PUMPKIN);
+				Plant* aPumpkinPlant = GetTopPlantAt(aGridX, aRow, PlantPriority::TOPPLANT_ONLY_PUMPKIN);
 				if (aPumpkinPlant && aPumpkinPlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
 				{
 					aPumpkinPlant->Die();
@@ -4852,14 +4892,19 @@ Plant* Board::SpecialPlantHitTest(int x, int y)
 bool Board::MouseHitTestPlant(int x, int y, HitResult* theHitResult)
 {
     if (mCursorObject->mCursorType == CURSOR_TYPE_NORMAL && mApp->mGameScene == SCENE_PLAYING &&
-        !mPaused && !mApp->mRunIntroHeld && mApp->RunExtraBuffCount(RUN_BUFF2_SUNSHROOM_TAP))
+        !mPaused && !mApp->mRunIntroHeld && (mApp->RunExtraBuffCount(RUN_BUFF2_SUNSHROOM_TAP) ||
+            mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_ALL)))
     {
         Plant* plant = GetTopPlantAt(PixelToGridX(x, y), PixelToGridY(x, y), TOPPLANT_ONLY_NORMAL_POSITION);
         if (plant && plant->mSeedType == SEED_SUNSHROOM && plant->IsInPlay() && !plant->mSquished)
         {
-            theHitResult->mObject = plant;
-            theHitResult->mObjectType = OBJECT_TYPE_PLANT;
-            return true;
+            RunImitation::Scope copy(mApp->GetRunState(), SEED_SUNSHROOM, plant->mRunImitationForm);
+            if (mApp->RunExtraBuffCount(RUN_BUFF2_SUNSHROOM_TAP))
+            {
+                theHitResult->mObject = plant;
+                theHitResult->mObjectType = OBJECT_TYPE_PLANT;
+                return true;
+            }
         }
     }
 	if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_COBCANNON_TARGET || mCursorObject->mCursorType == CursorType::CURSOR_TYPE_HAMMER)
@@ -5809,13 +5854,39 @@ int64_t Board::TotalZombiesHealthInWave(int theWaveIndex)
 	return aTotalHealth;
 }
 
+namespace {
+bool BasicRunBossAlive(Board& board)
+{
+    Zombie* zombie = nullptr;
+    while (board.IterateZombies(zombie))
+        if (zombie->mZombieType == ZOMBIE_NORMAL && board.IsRunBossZombie(zombie) &&
+            !zombie->mMindControlled && !zombie->IsDeadOrDying()) return true;
+    return false;
+}
+
+bool IsBasicBossMinion(ZombieType type)
+{
+    return type == ZOMBIE_NORMAL || type == ZOMBIE_TRAFFIC_CONE || type == ZOMBIE_PAIL;
+}
+
+void SetBasicBossMinionSpeed(Zombie& zombie)
+{
+    zombie.mBossMode = Zombie::BASIC_BOSS_MINION_MARKER;
+    zombie.mVelX *= 2.0f;
+    zombie.UpdateAnimSpeed();
+}
+}
+
 void Board::SpawnZombieWave()
 {
     if(mWaveSpawnRetry.wave!=mCurrentWave) {
-        mChallenge->SpawnZombieWave();
-        mWaveSpawnRetry={mCurrentWave,0,0};
+        if (IsFlagWave(mCurrentWave) && !SpawnRunBoss()) return;
+        const bool basicBossWave = mApp->IsRunMode() && BasicRunBossAlive(*this);
+        if (!basicBossWave) mChallenge->SpawnZombieWave();
+        mWaveSpawnRetry = {mCurrentWave, 0, basicBossWave ? WaveSpawnRetryState::BASIC_BOSS_WAVE : 0};
     }
-	if (mApp->IsBungeeBlitzLevel())
+	const bool basicBossWave = mWaveSpawnRetry.part == WaveSpawnRetryState::BASIC_BOSS_WAVE;
+	if (mApp->IsBungeeBlitzLevel() && !basicBossWave)
 	{
 		BungeeDropGrid aBungeeDropGrid;
 		SetupBungeeDrop(&aBungeeDropGrid);
@@ -5844,6 +5915,24 @@ void Board::SpawnZombieWave()
 			if (aZombieType == ZombieType::ZOMBIE_INVALID)
 				break;
 
+            if (basicBossWave)
+            {
+                constexpr ZombieType basicTypes[] = {ZOMBIE_NORMAL, ZOMBIE_TRAFFIC_CONE, ZOMBIE_PAIL};
+                if (!IsBasicBossMinion(aZombieType)) aZombieType = basicTypes[i % 3];
+                int row = PickRowForNewZombie(aZombieType);
+                if (mPlantRow[row] == PlantRowType::PLANTROW_POOL)
+                {
+                    do { row = (row + 1) % MAX_GRID_SIZE_Y; }
+                    while (!RowCanHaveZombies(row) || mPlantRow[row] == PlantRowType::PLANTROW_POOL);
+                }
+                auto* minion = AddZombieInRow(aZombieType, row, mCurrentWave);
+                if (!minion) return;
+                minion->mBodyMaxHealth = minion->mBodyHealth = RunMath::ScaleHealth(minion->mBodyHealth, 8, 1);
+                minion->mHelmMaxHealth = minion->mHelmHealth = RunMath::ScaleHealth(minion->mHelmHealth, 8, 1);
+                SetBasicBossMinionSpeed(*minion);
+                continue;
+            }
+
 			if (aZombieType == ZombieType::ZOMBIE_BOBSLED && (mWaveSpawnRetry.part>0 || !CanAddBobSled()))
 			{
 				for (int& part = mWaveSpawnRetry.part; part < MAX_ZOMBIE_FOLLOWERS; part++)
@@ -5859,14 +5948,13 @@ void Board::SpawnZombieWave()
 		}
 	}
 
-	if (mCurrentWave == mNumWaves - 1 && !mApp->IsContinuousChallenge())
+	if (!basicBossWave && mCurrentWave == mNumWaves - 1 && !mApp->IsContinuousChallenge())
 	{
 		mRiseFromGraveCounter = 200;
 	}
 	if (IsFlagWave(mCurrentWave))
 	{
 		mFlagRaiseCounter = FLAG_RAISE_TIME;
-		if (!SpawnRunBoss()) return;
 	}
 	mWaveSpawnRetry={};
 	mCurrentWave++;
@@ -6266,6 +6354,11 @@ void Board::UpdateRunBossFinale()
                 boss->TakeBodyDamageImpl(boss->mBodyHealth - remaining, 1u << DAMAGE_DOESNT_CAUSE_FLASH, true);
             victory = session->FinaleRemaining() == 0;
         } else if (!session) {
+            const int maximum = run->FinaleHealth();
+            if (boss->mBodyHealth > 1 && boss->mBodyMaxHealth > 0 && boss->mBodyMaxHealth != maximum) {
+                boss->mBodyHealth = static_cast<int>(static_cast<int64_t>(boss->mBodyHealth) * maximum / boss->mBodyMaxHealth);
+                boss->mBodyMaxHealth = maximum;
+            }
             victory = boss->mBodyHealth == 1;
         }
         if (victory && !boss->IsDeadOrDying())
@@ -8560,6 +8653,7 @@ void Board::UpdateFog()
 		{
 			// @pvz-online: 单株升级「Lantern Light」（路灯花，批 14）：迷雾关照亮范围每层
 			// +1 格——半径 4 起、最大 6；形状逐层膨胀在 ClearFogAroundPlant 内。
+			RunImitation::Scope copy(mApp->GetRunState(), SEED_PLANTERN, aPlant->mRunImitationForm);
 			ClearFogAroundPlant(aPlant, 4 + mApp->RunPlantUpgradeCount(SeedType::SEED_PLANTERN));
 		}
 		else if (aPlant->mSeedType == SeedType::SEED_TORCHWOOD)
@@ -10723,6 +10817,11 @@ int Board::GetCurrentPlantCost(SeedType theSeedType, SeedType theImitaterType)
 	{
 		aCost += CountPlantByType(theSeedType) * 50;
 	}
+    if (theSeedType == SEED_IMITATER && theImitaterType != SEED_NONE)
+    {
+        if (mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_COLUMN) > 0) return aCost * 2;
+        if (mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_FREE) > 0) return 0;
+    }
 	return aCost;
 }
 
@@ -10845,7 +10944,7 @@ bool Board::IsZombieTypeSpawnedOnly(ZombieType theZombieType)
 
 static int RunBossHpPermille(ZombieType type)
 {
-	if (type == ZombieType::ZOMBIE_REDEYE_GARGANTUAR) return 2000;
+	if (type == ZombieType::ZOMBIE_REDEYE_GARGANTUAR || type == ZombieType::ZOMBIE_NORMAL) return 2000;
 	if (type == ZombieType::ZOMBIE_FOOTBALL) return 4500;
 	if (type == ZombieType::ZOMBIE_ZAMBONI) return 7500;
 	return 1000;
@@ -10882,13 +10981,13 @@ bool Board::SpawnRunBoss()
 	if (aRowCount == 0) return true;
 
 	static const ZombieType bossTypes[] = {
-		ZombieType::ZOMBIE_REDEYE_GARGANTUAR, ZombieType::ZOMBIE_FOOTBALL, ZombieType::ZOMBIE_ZAMBONI
+		ZombieType::ZOMBIE_REDEYE_GARGANTUAR, ZombieType::ZOMBIE_FOOTBALL, ZombieType::ZOMBIE_NORMAL, ZombieType::ZOMBIE_ZAMBONI
 	};
 	MTRand bossRandom((unsigned)aRun->GetLevelSeed()^0x424f5353u);
-    int typeIndex=aRun->IsNewEndless()?(int)bossRandom.Next((unsigned long)(StageHasRoof()?2:3)):Rand(3);
+    int typeIndex=aRun->IsNewEndless()?(int)bossRandom.Next((unsigned long)(StageHasRoof()?3:4)):Rand(4);
     int rowIndex=aRun->IsNewEndless()?(int)bossRandom.Next((unsigned long)aRowCount):Rand(aRowCount);
     ZombieType aBossType = bossTypes[typeIndex];
-    Zombie* aBoss = [&]() { RunSpeciesRules::SpawnScope context(RunSpeciesRules::SpawnKind::RUN_BOSS); return AddZombieInRow(aBossType, aRows[rowIndex], mCurrentWave); }();
+    Zombie* aBoss = [&]() { RunSpeciesRules::SpawnScope context(aBossType == ZOMBIE_NORMAL ? RunSpeciesRules::SpawnKind::BASIC_RUN_BOSS : RunSpeciesRules::SpawnKind::RUN_BOSS); return AddZombieInRow(aBossType, aRows[rowIndex], mCurrentWave); }();
 	if (aBoss == nullptr) return false;
 
 	aBoss->mScaleZombie = 2.0f;
@@ -10896,9 +10995,9 @@ bool Board::SpawnRunBoss()
 	int aMult = mApp->OnlineSeatMultiplier() * RunBossHpPermille(aBossType);
 	aBoss->mBodyHealth = RunMath::ScaleHealth(aBoss->mBodyHealth, aMult, 1000);
 	aBoss->mBodyMaxHealth = aBoss->mBodyHealth;
-	if (aBossType == ZombieType::ZOMBIE_FOOTBALL)
+	if (aBossType == ZombieType::ZOMBIE_FOOTBALL || aBossType == ZombieType::ZOMBIE_NORMAL)
 	{
-		aBoss->mHelmHealth = RunMath::ScaleHealth(aBoss->mHelmHealth, aMult, 1000);
+		aBoss->mHelmHealth = RunMath::ScaleHealth(aBoss->mHelmHealth, mApp->OnlineSeatMultiplier() * RunBossHpPermille(ZOMBIE_FOOTBALL), 1000);
 		aBoss->mHelmMaxHealth = aBoss->mHelmHealth;
 	}
 	aBoss->UpdateAnimSpeed();
@@ -10911,7 +11010,7 @@ bool Board::IsRunBossZombie(Zombie* theZombie)
 	// @pvz-online: a board can receive more than one boss; a single spawn ID cannot identify all of them.
 	return theZombie != nullptr &&
 		((theZombie->mBossMode == Zombie::RUN_BOSS_MARKER &&
-		  (theZombie->mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR || theZombie->mZombieType == ZombieType::ZOMBIE_FOOTBALL ||
+		  (theZombie->mZombieType == ZombieType::ZOMBIE_NORMAL || theZombie->mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR || theZombie->mZombieType == ZombieType::ZOMBIE_FOOTBALL ||
 		   theZombie->mZombieType == ZombieType::ZOMBIE_ZAMBONI)) ||
 		 (mRunBossZombieID != ZombieID::ZOMBIEID_NULL && mRunBossZombieID == ZombieGetID(theZombie)));
 }
@@ -10966,7 +11065,8 @@ bool Board::TryRelayEscapedZombie(Zombie* theZombie)
 	NetProto::MsgEscapedZombie aMsg;
 	aMsg.mRow = (uint8_t)theZombie->mRow;
 	aMsg.mZombieType = (uint16_t)theZombie->mZombieType;
-	aMsg.mFlags = IsRunBossZombie(theZombie) ? NetProto::ESCAPED_FLAG_RUN_BOSS : 0;
+	aMsg.mFlags = IsRunBossZombie(theZombie) ? NetProto::ESCAPED_FLAG_RUN_BOSS :
+        theZombie->mBossMode == Zombie::BASIC_BOSS_MINION_MARKER ? NetProto::ESCAPED_FLAG_BASIC_BOSS_MINION : 0;
 	aMsg.mBodyHealth = theZombie->mBodyHealth;
 	aMsg.mHelmHealth = theZombie->mHelmHealth;
 	aMsg.mShieldHealth = theZombie->mShieldHealth;
@@ -11047,15 +11147,18 @@ Zombie* Board::AddRelayedZombie(int theRow, ZombieType theZombieType, int theBod
 	if (theZombieType < 0 || theZombieType >= ZombieType::NUM_ZOMBIE_TYPES) return nullptr;
 	// 已经没血的怪就是已经死了的怪，别把尸体摆上来（摆上来 UpdatePlaying 的血量断言也会炸）。
 	if (theBodyHealth <= 0) return nullptr;
-	if (theFlags & ~NetProto::ESCAPED_FLAG_RUN_BOSS) return nullptr;
+	if (theFlags & ~NetProto::ESCAPED_ZOMBIE_FLAGS) return nullptr;
 	const bool aRunBoss = (theFlags & NetProto::ESCAPED_FLAG_RUN_BOSS) != 0;
-	if (aRunBoss && theZombieType != ZombieType::ZOMBIE_REDEYE_GARGANTUAR && theZombieType != ZombieType::ZOMBIE_FOOTBALL &&
+	const bool basicMinion = (theFlags & NetProto::ESCAPED_FLAG_BASIC_BOSS_MINION) != 0;
+    if (basicMinion && (aRunBoss || !IsBasicBossMinion(theZombieType))) return nullptr;
+    if (aRunBoss && theZombieType != ZombieType::ZOMBIE_NORMAL && theZombieType != ZombieType::ZOMBIE_REDEYE_GARGANTUAR && theZombieType != ZombieType::ZOMBIE_FOOTBALL &&
 		theZombieType != ZombieType::ZOMBIE_ZAMBONI) return nullptr;
 
-	Zombie* aZombie = [&]() { RunSpeciesRules::SpawnScope context(RunSpeciesRules::SpawnKind::RELAY); return AddZombieInRow(theZombieType, theRow, mCurrentWave); }();
+	Zombie* aZombie = [&]() { RunSpeciesRules::SpawnScope context(aRunBoss && theZombieType == ZOMBIE_NORMAL ? RunSpeciesRules::SpawnKind::BASIC_RUN_BOSS : RunSpeciesRules::SpawnKind::RELAY); return AddZombieInRow(theZombieType, theRow, mCurrentWave); }();
 	if (aZombie == nullptr) return nullptr;		// 场上满了（AddZombieInRow 里那声 "Too many zombies!!"）
 
 	MarkRelayedZombie(aZombie);
+    if (basicMinion) SetBasicBossMinionSpeed(*aZombie);
 	NoteRelayedZombie(theSrcSeat, theRow);
 	aZombie->mBodyHealth = theBodyHealth;
 	aZombie->mHelmHealth = theHelmHealth;

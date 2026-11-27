@@ -1,3 +1,5 @@
+#include "SeedPacket.h"
+#include "Run/RunImitation.h"
 /*
  * Copyright (C) 2026 Zhou Qiankang <wszqkzqk@qq.com>
  *
@@ -252,8 +254,21 @@ CursorPreview::CursorPreview()
 	mHeight = 80;
 }
 
+static const SeedPacket* ImitaterPacket(const Board* board)
+{
+    const auto& cursor = board->mCursorObject;
+    const int slot = cursor->mSeedBankIndex;
+    if (cursor->mCursorType != CURSOR_TYPE_PLANT_FROM_BANK || cursor->mType != SEED_IMITATER ||
+        slot < 0 || slot >= board->mSeedBank->mNumPackets)
+        return nullptr;
+    return &board->mSeedBank->mSeedPackets[slot];
+}
+
 void CursorPreview::Update()
 {
+    const SeedPacket* packet = ImitaterPacket(mBoard);
+    RunImitation::Scope copy(mApp->GetRunState(), packet ? packet->mImitaterType : SEED_NONE,
+        packet ? packet->mRunImitationForm : 0);
 	if (mApp->mGameScene != GameScenes::SCENE_PLAYING && !mBoard->mCutScene->IsInShovelTutorial())
 	{
 		mVisible = false;
@@ -294,6 +309,9 @@ void CursorPreview::Update()
 
 void CursorPreview::Draw(Graphics* g)
 {
+    const SeedPacket* packet = ImitaterPacket(mBoard);
+    RunImitation::Scope copy(mApp->GetRunState(), packet ? packet->mImitaterType : SEED_NONE,
+        packet ? packet->mRunImitationForm : 0);
 	SeedType aSeedType = mBoard->GetSeedTypeInCursor();
 	if (aSeedType == SeedType::SEED_NONE)
 		return;
@@ -350,13 +368,15 @@ void CursorPreview::Draw(Graphics* g)
 		Plant::DrawSeedType(g, mBoard->mCursorObject->mType, mBoard->mCursorObject->mImitaterType, DrawVariation::VARIATION_NORMAL, aOffsetX, aOffsetY);
 	}
 
-	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_COLUMN)
+	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_COLUMN ||
+        (packet && mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_COLUMN) > 0))
 	{
 		for (int y = 0; y < MAX_GRID_SIZE_Y; y++)
 		{
 			if (y != mGridY && mBoard->CanPlantAt(mGridX, y, aSeedType) == PlantingReason::PLANTING_OK)
 			{
-				float aOffsetY = 85.0f * (y - mGridY) + PlantDrawHeightOffset(mBoard, nullptr, aSeedType, mGridX, y);
+				float aOffsetY = mBoard->GridToPixelY(mGridX, y) - mBoard->GridToPixelY(mGridX, mGridY) +
+                    PlantDrawHeightOffset(mBoard, nullptr, aSeedType, mGridX, y);
 				Plant::DrawSeedType(g, mBoard->mCursorObject->mType, mBoard->mCursorObject->mImitaterType, DrawVariation::VARIATION_NORMAL, 0.0f, aOffsetY);
 			}
 		}

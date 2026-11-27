@@ -3,6 +3,10 @@
 #include "NetLink.h"
 #include "NetOutbound.h"
 #include "LegacyObserverQueue.h"
+#ifdef __ANDROID__
+#include "TeamProgressionWire.h"
+#include "DamageStatsWire.h"
+#endif
 #include "NetworkLog.h"
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -26,10 +30,10 @@
 #include <jni.h>
 #endif
 
-static std::atomic<bool> privateAppBackground{false};
 #ifdef __ANDROID__
-extern "C" JNIEXPORT void JNICALL Java_io_github_wszqkzqk_pvzportable_PvZPortableActivity_nativePrivateBackground(JNIEnv*,jclass,jboolean value) {
-    privateAppBackground.store(value==JNI_TRUE);
+static std::atomic<bool> appInBackground{false};
+extern "C" JNIEXPORT void JNICALL Java_io_github_wszqkzqk_pvzportable_PvZPortableActivity_nativeOnlineBackground(JNIEnv*,jclass,jboolean value) {
+    appInBackground.store(value == JNI_TRUE);
 }
 #endif
 
@@ -44,6 +48,103 @@ constexpr int kSendFlags = MSG_NOSIGNAL;
 #endif
 struct Worker
 {
+#ifdef __ANDROID__
+    std::atomic<bool> relayHeartbeat{false}, heartbeatReceived{false};
+    std::atomic<uint16_t> directSeats{0};
+    std::chrono::steady_clock::time_point lastDirectHeartbeat{};
+    uint32_t heartbeatTick = 0;
+    bool receivingInBackground = false;
+
+    struct PeriodicFrame {
+        const uint8_t* body = nullptr;
+        size_t size = 0;
+        uint16_t type = 0;
+        int wrapperBytes = 0;
+    };
+
+    static PeriodicFrame PeriodicSnapshot(const NetLink::Packet& packet)
+    {
+        const auto* body = packet.mData + NetProto::HEADER_SIZE;
+        size_t size = packet.mSize - NetProto::HEADER_SIZE;
+        uint16_t type = packet.mData[0] | (uint16_t(packet.mData[1]) << 8);
+        int wrapper = 0;
+        if (type == NetProto::MSG_SRV_FLOW_GAME && size >= 10) {
+            type = body[8] | (uint16_t(body[9]) << 8);
+            wrapper = 10;
+            body += wrapper;
+            size -= wrapper;
+        }
+        if (type == NetProto::MSG_DAMAGE_STATS && (size == 134 || size == 150) && body[2] <= DamageStatsWire::RELAY)
+            return {body, size, type, wrapper};
+        if (type == TeamWire::TYPE && size >= 36 && (body[2] == TeamWire::REPORT || body[2] == TeamWire::SHARED))
+            return {body, size, type, wrapper};
+        return {};
+    }
+
+    // Only collapse refresh traffic within the trailing run of refresh packets.
+    // A control/gameplay packet remains an ordering barrier.
+    bool CompactRefresh(const NetLink::Packet& packet)
+    {
+        const auto incoming = PeriodicSnapshot(packet);
+        if (!incoming.body) return false;
+        for (auto it = queue.rbegin(); it != queue.rend(); ++it) {
+            const auto previous = PeriodicSnapshot(*it);
+            if (!previous.body) break;
+            if (previous.type != incoming.type || previous.size != incoming.size ||
+                previous.wrapperBytes != incoming.wrapperBytes ||
+                std::memcmp(previous.body - previous.wrapperBytes,
+                            incoming.body - incoming.wrapperBytes, incoming.wrapperBytes) != 0 ||
+                std::memcmp(previous.body, incoming.body, 3) != 0) continue;
+            if (incoming.type == TeamWire::TYPE)
+                return std::memcmp(previous.body, incoming.body, incoming.size) == 0;
+            // Statistics are absolute, sequence-numbered values for the same
+            // player/run/level/attempt. Keep BEGIN distinct from row reports.
+            if (std::memcmp(previous.body, incoming.body, 30) != 0) continue;
+            DamageStatsWire::Snapshot older, newer;
+            if (!DamageStatsWire::Decode(previous.body, previous.size, older) ||
+                !DamageStatsWire::Decode(incoming.body, incoming.size, newer)) return false;
+            if (newer.mSequence < older.mSequence) return true;
+            queue.erase(std::next(it).base());
+            return false;
+        }
+        return false;
+    }
+
+    bool QueueDirectHeartbeat()
+    {
+        const auto seats = directSeats.load();
+        const auto now = std::chrono::steady_clock::now();
+        if (!seats || now - lastDirectHeartbeat < 1s) return true;
+        uint8_t frame[10]{uint8_t(NetProto::MSG_HEARTBEAT), 0, 6, 0};
+        const NetProto::MsgHeartbeat heartbeat{uint8_t(seats), uint8_t(seats >> 8), ++heartbeatTick};
+        if (NetProto::EncodeHeartbeat(frame + NetProto::HEADER_SIZE, 6, heartbeat) != 6 ||
+            !outbound.Critical(frame, sizeof(frame))) {
+            Fail("Too many pending gameplay messages.");
+            return false;
+        }
+        lastDirectHeartbeat = now;
+        return true;
+    }
+
+    bool HandleHeartbeat(const NetLink::Packet& packet, int payload)
+    {
+        const uint16_t type = packet.mData[0] | (uint16_t(packet.mData[1]) << 8);
+        if (type == NetProto::MSG_SRV_PING && payload == 0 && relayHeartbeat.load()) {
+            const uint16_t pong = NetProto::MSG_CLI_PONG;
+            const uint8_t frame[]{uint8_t(pong), uint8_t(pong >> 8), 0, 0};
+            if (!outbound.Critical(frame, sizeof(frame))) Fail("Too many pending gameplay messages.");
+            heartbeatReceived = true;
+            return true;
+        }
+        const auto seats = directSeats.load();
+        if (type == NetProto::MSG_HEARTBEAT && payload == 6 && seats &&
+            packet.mData[4] == uint8_t(seats >> 8) && packet.mData[5] == uint8_t(seats)) {
+            heartbeatReceived = true;
+            return true;
+        }
+        return false;
+    }
+#endif
     NetOutbound outbound;NetOutbound::Bytes outgoing;size_t outgoingAt=0;bool outgoingDisplay=false;
     std::chrono::steady_clock::time_point stalledSince{};
     bool FlushWrites(){for(int quota=0;quota<8;++quota){
@@ -55,13 +156,6 @@ struct Worker
     }return true;}
     std::atomic<State> state{State::IDLE};
     std::atomic<bool> stop{false};
-    std::atomic<bool> backgroundSensitive{false};
-    bool Suspended() {
-        if(!backgroundSensitive.load()||!privateAppBackground.load())return false;
-        if(socket>=0)shutdown(socket,SHUT_RDWR);
-        Fail("The local player paused. Reconnecting when the game resumes.");
-        return true;
-    }
     std::atomic<int> socket{-1}, listener{-1}, attempts{0};
     std::thread thread;
     std::mutex queueMutex, errorMutex, doneMutex;
@@ -148,7 +242,9 @@ struct Worker
         int received = 0;
         while (received < size && !stop && state == State::CONNECTED)
         {
-            if(Suspended())return false;
+#ifdef __ANDROID__
+            if (!QueueDirectHeartbeat()) return false;
+#endif
             if(!FlushWrites())return false;
             if (!Wait(socket, POLLIN)) continue;
             int count = recv(socket, bytes + received, size - received, 0);
@@ -167,8 +263,29 @@ struct Worker
         if (payload > NetProto::MAX_WIRE_PAYLOAD) { Fail("A player sent a malformed packet."); return; }
         if (payload && !ReceiveExact(packet.mData + NetProto::HEADER_SIZE, payload)) return;
         packet.mSize = NetProto::HEADER_SIZE + payload;
+#ifdef __ANDROID__
+        const bool handledHeartbeat = HandleHeartbeat(packet, payload);
+        const bool background = appInBackground.load();
+        if (handledHeartbeat && background == receivingInBackground) return;
+#endif
         std::lock_guard lock(queueMutex);
-        if (LegacyObserverQueue::IsSnapshot(packet.mData, packet.mSize) && queue.size() >= LegacyObserverQueue::ReceiveSnapshotBudget) return;
+#ifdef __ANDROID__
+        if (background && !receivingInBackground)
+            queue.erase(std::remove_if(queue.begin(), queue.end(), [](const NetLink::Packet& item) {
+                return LegacyObserverQueue::IsSnapshot(item.mData, item.mSize);
+            }), queue.end());
+        receivingInBackground = background;
+        if (handledHeartbeat) return;
+#endif
+        if (LegacyObserverQueue::IsSnapshot(packet.mData, packet.mSize) &&
+            (queue.size() >= LegacyObserverQueue::ReceiveSnapshotBudget
+#ifdef __ANDROID__
+             || background
+#endif
+            )) return;
+#ifdef __ANDROID__
+        if (background && CompactRefresh(packet)) return;
+#endif
         if (queue.size() >= 256) { Fail("Too many unread packets - the connection is stalled."); return; }
         queue.push_back(packet);
     }
@@ -176,7 +293,6 @@ struct Worker
     {
         while (!stop)
         {
-            if(Suspended())break;
             if (state == State::LISTENING)
             {
                 if (Wait(listener, POLLIN))
@@ -202,7 +318,14 @@ struct Worker
 
 struct NetLink::Impl { std::shared_ptr<Worker> worker = std::make_shared<Worker>(); };
 NetLink::NetLink() : mImpl(new Impl) {}
-void NetLink::SetBackgroundSensitive(bool value){mImpl->worker->backgroundSensitive=value;}
+#ifdef __ANDROID__
+void NetLink::EnableRelayHeartbeat() { mImpl->worker->relayHeartbeat = true; }
+void NetLink::EnableDirectHeartbeat(uint8_t seat, uint8_t peer)
+{
+    mImpl->worker->directSeats = uint16_t(seat) | (uint16_t(peer) << 8);
+}
+bool NetLink::TakeHeartbeat() { return mImpl->worker->heartbeatReceived.exchange(false); }
+#endif
 NetLink::~NetLink() { Close(); delete mImpl; }
 
 void NetLink::Close()

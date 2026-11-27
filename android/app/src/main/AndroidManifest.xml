@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- OpenGL ES 2.0 -->
     <uses-feature
@@ -28,6 +29,11 @@
 
         <service android:name=".LanHostService" android:process=":lanhost"
             android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <service android:name=".OnlineKeepAliveService"
+            android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintains a player-joined multiplayer room connection while switching apps." />
+        </service>
 
         <activity
             android:name=".PvZPortableActivity"

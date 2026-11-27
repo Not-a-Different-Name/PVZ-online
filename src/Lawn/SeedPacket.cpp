@@ -1,3 +1,4 @@
+#include "Run/RunImitation.h"
 /*
  * Copyright (C) 2026 Zhou Qiankang <wszqkzqk@qq.com>
  *
@@ -110,6 +111,7 @@ void SeedPacket::SlotMachineStart()
 
 void SeedPacket::FlashIfReady()
 {
+    RunImitation::Scope copy(mApp->GetRunState(), mImitaterType, mPacketType == SEED_IMITATER ? mRunImitationForm : 0);
 	if (!CanPickUp() || mApp->mEasyPlantingCheat)
 		return;
 
@@ -566,7 +568,9 @@ void DrawSeedPacket(Graphics* g, float x, float y, SeedType theSeedType, SeedTyp
 	if (theDrawCost)
 	{
 		std::string aCostStr;
-		if (gLawnApp->mBoard && gLawnApp->mBoard->PlantUsesAcceleratedPricing(aSeedType))
+        if (theSeedType == SEED_IMITATER && theImitaterType != SEED_NONE && gLawnApp->mBoard && gLawnApp->IsRunMode())
+            aCostStr = std::to_string(gLawnApp->mBoard->GetCurrentPlantCost(theSeedType, theImitaterType));
+        else if (gLawnApp->mBoard && gLawnApp->mBoard->PlantUsesAcceleratedPricing(aSeedType))
 		{
 			if (theUseCurrentCost)
 			{
@@ -607,6 +611,7 @@ void DrawSeedPacket(Graphics* g, float x, float y, SeedType theSeedType, SeedTyp
 
 void SeedPacket::Draw(Graphics* g)
 {
+    RunImitation::Scope copy(mApp->GetRunState(), mImitaterType, mPacketType == SEED_IMITATER ? mRunImitationForm : 0);
 	float aPercentDark = 0.0f;
 	if (!mActive)
 	{
@@ -688,6 +693,7 @@ void SeedPacket::Draw(Graphics* g)
 
 bool SeedPacket::CanPickUp()
 {
+    RunImitation::Scope copy(mApp->GetRunState(), mImitaterType, mPacketType == SEED_IMITATER ? mRunImitationForm : 0);
     if(mApp->AdmissionBuilding() && (mPacketType==SEED_CHERRYBOMB || mPacketType==SEED_JALAPENO || mPacketType==SEED_DOOMSHROOM || mPacketType==SEED_ICESHROOM || mPacketType==SEED_GRAVEBUSTER))return false;
 	if (mBoard->mPaused || mApp->mGameScene != GameScenes::SCENE_PLAYING || mPacketType == SeedType::SEED_NONE)
 	{
@@ -729,6 +735,7 @@ bool SeedPacket::CanPickUp()
 
 void SeedPacket::MouseDown([[maybe_unused]] int x, [[maybe_unused]] int y, [[maybe_unused]] int theClickCount)
 {
+    RunImitation::Scope copy(mApp->GetRunState(), mImitaterType, mPacketType == SEED_IMITATER ? mRunImitationForm : 0);
     if(mApp->AdmissionBuilding() && !CanPickUp())return;
 	if (mBoard->mPaused || mApp->mGameScene != GameScenes::SCENE_PLAYING || mPacketType == SeedType::SEED_NONE)
 	{
@@ -876,6 +883,7 @@ void SeedPacket::MouseDown([[maybe_unused]] int x, [[maybe_unused]] int y, [[may
 
 void SeedPacket::WasPlanted()
 {
+    RunImitation::Scope copy(mApp->GetRunState(), mImitaterType, mPacketType == SEED_IMITATER ? mRunImitationForm : 0);
 	PVZP_ASSERT(mPacketType != SeedType::SEED_NONE);
 
 	if (mBoard->HasConveyorBeltSeedBank())
@@ -1125,6 +1133,8 @@ int SeedBank::CountOfTypeOnConveyorBelt(SeedType theSeedType)
 
 void SeedPacket::SetPacketType(SeedType theSeedType, SeedType theImitaterType)
 {
+    mRunImitationForm = theSeedType == SEED_IMITATER && RunImitation::seed == theImitaterType &&
+        RunImitation::owner == mApp->GetRunState() ? RunImitation::form : 0;
 	mPacketType = theSeedType;
 	mImitaterType = theImitaterType;
 	mRefreshCounter = 0;

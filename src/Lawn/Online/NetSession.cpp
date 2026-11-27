@@ -14,6 +14,10 @@ static_assert(NetProto::PROTOCOL_VERSION == PVZ_ANDROID_PC_PROTOCOL_VERSION);
 
 #include "NetworkLog.h"
 #include "QuickChat.h"
+#ifdef __ANDROID__
+#include <SDL.h>
+#include <jni.h>
+#endif
 
 namespace
 {
@@ -166,8 +170,29 @@ NetSession::NetSession()
 
 NetSession::~NetSession()
 {
+    SetAndroidRoomKeepAlive(false);
 	// 析构不再发 BYE：对端收不到也只是多等 5 秒心跳超时，和崩溃退出一个待遇。
 	mLink.Close();
+}
+
+void NetSession::SetAndroidRoomKeepAlive(bool active)
+{
+#ifdef __ANDROID__
+    if (mAndroidRoomKeepAlive == active) return;
+    auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env) return;
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!activity) return;
+    auto type = env->GetObjectClass(activity);
+    auto setter = type ? env->GetMethodID(type, "setOnlineKeepAlive", "(Z)V") : nullptr;
+    if (setter) env->CallVoidMethod(activity, setter, jboolean(active));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    else if (setter) mAndroidRoomKeepAlive = active;
+    if (type) env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+#else
+    (void)active;
+#endif
 }
 
 // 席位表整个回到"一个人都没有"。名册和每席位的记账是一体的，一起清才不会有
@@ -260,16 +285,10 @@ bool NetSession::StartJoin(const char* theHost, uint16_t thePort)
 // 所以本地席位号这会儿还不知道（SEAT_UNSET），先记下角色和地址。
 bool NetSession::StartPrivateRoomHost(const char* host,uint16_t port) {
     bool ok=StartRoomHost(host,port);mPrivateRoom=true;mDirectoryPublic=false;
-#ifdef __ANDROID__
-    mLink.SetBackgroundSensitive(true);
-#endif
     return ok;
 }
 bool NetSession::StartPrivateRoomJoin(const char* host,const char* code,uint16_t port) {
     bool ok=StartRoomJoin(host,code,port);mPrivateRoom=true;mDirectoryPublic=false;
-#ifdef __ANDROID__
-    mLink.SetBackgroundSensitive(true);
-#endif
     return ok;
 }
 
@@ -296,6 +315,9 @@ bool NetSession::StartRoomHost(const char* theServer, uint16_t thePort)
 
 	mState = State::CONNECTING;
 	mHintText = NetText("正在创建房间……", "Creating room...");
+#ifdef __ANDROID__
+    mLink.EnableRelayHeartbeat();
+#endif
 	UpdateStatusText();
 	return true;
 }
@@ -343,6 +365,9 @@ bool NetSession::StartRoomJoin(const char* theServer, const char* theRoomCode, u
 
 	mState = State::CONNECTING;
 	mHintText = NetText("正在加入房间……", "Joining room...");
+#ifdef __ANDROID__
+    mLink.EnableRelayHeartbeat();
+#endif
 	UpdateStatusText();
 	return true;
 }
@@ -543,7 +568,7 @@ void NetSession::ReopenLink()
     const bool opened=mTransport==Transport::DIRECT&&mRole==Role::HOST
         ?mLink.Listen(mConnectPort):mLink.Connect(mConnectHost.c_str(),mConnectPort);
 #ifdef __ANDROID__
-    mLink.SetBackgroundSensitive(mPrivateRoom);
+    if (opened && IsRelay()) mLink.EnableRelayHeartbeat();
 #endif
     if(opened)++mReconnectAttempts;
 	// Connect 失败是罕见的线程句柄泄漏场景：就当这一轮没成，Update 下一帧接着看
@@ -641,6 +666,9 @@ void NetSession::Update()
 	// 先收包再收尸：对端临关之前发的东西（比如 BYE）就在队列里，
 	// 先判 link FAILED 的话，死因会被"连接被对面关了"这个笼统说法盖掉。
 	NetLink::Packet aPacket;
+#ifdef __ANDROID__
+    if (mLink.TakeHeartbeat()) mFramesSincePacket = 0;
+#endif
 	while (mLink.Poll(aPacket))
 	{
 		mFramesSincePacket = 0;
@@ -719,17 +747,20 @@ void NetSession::Update()
         }
 		// 中继那边的保活是反过来的：服务器每秒 PING、我们回 PONG（见 HandleControlFrame）。
 		// 独处的房主根本没有入站游戏包，全靠这条续命；自己再发心跳只是多余的流量。
+#ifndef __ANDROID__
 		if (mTransport == Transport::DIRECT && ++mFramesSinceHeartbeat >= HEARTBEAT_FRAMES)
 		{
 			mFramesSinceHeartbeat = 0;
 			SendHeartbeat();
 		}
+#endif
 		// @pvz-online MOD_BUILD 39：中继的沉默判死放宽到 15 秒（网络抖几秒不该清场），
 		// 真超了也不判死——进自动重连，席位在服务器上保留着。直连没有可保留的名分，
 		// 照旧 5 秒判死走老路。
 		if (mTransport == Transport::RELAY)
 		{
-			if (mFramesSincePacket > RECONNECT_SILENCE_FRAMES)
+			const int silenceLimit = ObserverNow() < mWatchRoleGraceUntil ? 6000 : RECONNECT_SILENCE_FRAMES;
+			if (mFramesSincePacket > silenceLimit)
 			{
 				EnterReconnecting();
 				UpdateStatusText();	// 同上：沉默进重连的那一帧也要就地刷新状态行
@@ -1659,7 +1690,8 @@ bool NetSession::SendObserverV2Frame(uint8_t,const ObserverWireV2::Frame&){retur
 
 void NetSession::ResetToOff()
 {
-    mWatchSlot=0;mWatchRoom=false;mWatchViewerMask=0;mWatchRequest=mWatchPromotion=0;mWatchDirectoryJoin=false;mWatchPrivate=false;mWatchViewers={};mWatchOrder={};
+    SetAndroidRoomKeepAlive(false);
+    mWatchRoleGraceUntil=0;mWatchSlot=0;mWatchRoom=false;mWatchViewerMask=0;mWatchRequest=mWatchPromotion=0;mWatchDirectoryJoin=false;mWatchPrivate=false;mWatchViewers={};mWatchOrder={};
     mSharedRoom=mSharedRecovery=mSharedRoomEntry=false;mSharedFlags=mSharedSources=0;mSharedSourceSent=2;
     mSharedCompleteMenuEpoch=0;
     mSharedTerm=mSharedEpoch=0;mSharedMembers={};mSharedOrder={};
@@ -1724,6 +1756,10 @@ void NetSession::SetConnected(bool theWasReconnect)
 	mState = State::CONNECTED;
 	mFramesSincePacket = 0;
 	mFramesSinceHeartbeat = 0;
+#ifdef __ANDROID__
+    if (mTransport == Transport::DIRECT) mLink.EnableDirectHeartbeat(mLocalSeat, DirectPeerSeat());
+#endif
+    SetAndroidRoomKeepAlive(true);
 
 	// @pvz-online MOD_BUILD 39：重连归队走这条早退——不重跑下面那套首连的动静。
 	// 尤其不能推 CONNECTED：上层拿它当"有新客人"办（拉菜单、开局的那些动作），
@@ -1768,6 +1804,7 @@ void NetSession::SetDead(const char* theReason, const char* theShortReason)
 	if (mState == State::DEAD) return;
 
 	mState = State::DEAD;
+    SetAndroidRoomKeepAlive(false);
 	mStatusText = (theReason && theReason[0]) ? theReason : NetText("连接断开。", "Connection lost.");
 	mShortStatus = (theShortReason && theShortReason[0]) ? theShortReason : NetText("连接断开", "Connection lost");
 	mHintText.clear();
@@ -2764,7 +2801,7 @@ void NetSession::HandleControlFrame(uint16_t theType, const uint8_t* thePayload,
 
  if(theType==NetProto::MSG_SRV_FLOW){HandleFlowState(thePayload,theSize);return;}
  if(theType==0xF02C){
-     mFinaleCapability=IsRelay() && theSize==1 && thePayload[0]==1;
+     mFinaleCapability=IsRelay() && theSize==1 && thePayload[0]==2;
      return;
  }
     if(mTransport==Transport::RELAY && theType==0xF026) {

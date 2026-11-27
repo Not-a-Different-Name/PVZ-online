@@ -53,7 +53,7 @@ void LawnApp::StartRun(int mode, int buffMult, int difficulty, int scale, int te
     if(mOnlineSession && mOnlineSession->IsConnected() && mOnlineSession->mMatchMode>=0) {
         mode=mOnlineSession->mMatchMode;difficulty=scale=tempo=1;
         buffMult=zombotany=endlessScene=ladder=speedTier=endlessOptions=0;
-        bossFlag=2;zombieBuff=1;firstWave=1;
+        bossFlag=2 | (mOnlineSession->SupportsBossFinale() ? RunState::BOSS_FINALE : 0);zombieBuff=1;firstWave=1;
     }
     if (!IsOnlineStartAllowed() && !(mOnlineSession && mOnlineSession->GetRole() == NetSession::Role::HOST && mOnlineSession->GetState() == NetSession::State::LISTENING))
     { DoOnlineDialog(); return; }

@@ -74,7 +74,6 @@ bool DamageStats::SaveSettings(int setting)
 #endif
     mSettingsLoaded = true;
     mSetting = setting;
-    if ((mOpen == 1 && !ShowTotal()) || (mOpen == 2 && !ShowBoss())) mOpen = 0;
     return true;
 }
 
@@ -135,6 +134,12 @@ void DamageStats::RefreshIdentity()
         auto& row = LocalRow();
         row.mSeat = 1;
         row.mName = ModText::Tr("自己", "You");
+    }
+    if(const auto* run = mApp->GetRunState())
+    {
+        auto& row = LocalRow();
+        row.mRunDamage.mSupportSun = run->mTeam.supportSun;
+        row.mLevelDamage.mSupportSun = run->mTeam.localLevel == mLevel ? run->mTeam.levelSupportSun : 0;
     }
 }
 
@@ -344,7 +349,8 @@ std::vector<unsigned char> DamageStats::SaveSnapshot() const
 {
     if (!mActive || mLevel < 0 || mRows.size() > DamageStatsWire::MAX_ROWS) return {};
     DamageStatsWire::Writer writer;
-    writer.Put(0x31545344u, 4); writer.Put(1, 4);
+    const bool supportSun = std::any_of(mRows.begin(),mRows.end(),[](const Row& row) { return row.mRunDamage.mSupportSun != 0; });
+    writer.Put(0x31545344u, 4); writer.Put(supportSun ? 2 : 1, 4);
     writer.Put(mRun, 4); writer.Put(static_cast<uint32_t>(mMode), 4);
     writer.Put(static_cast<uint32_t>(mLevel), 4); writer.Put(mLocalPlayer, 8);
     writer.Put(mPartial ? 1 : 0, 1); writer.Put(mRows.size(), 1);
@@ -355,6 +361,7 @@ std::vector<unsigned char> DamageStats::SaveSnapshot() const
         writer.Put(row.mLevelDamage.mAll, 8); writer.Put(row.mLevelDamage.mBoss, 8);
         writer.Put(row.mRunDamage.mAll, 8); writer.Put(row.mRunDamage.mBoss, 8);
         writer.Text(row.mName);
+        if(supportSun){writer.Put(row.mLevelDamage.mSupportSun,8);writer.Put(row.mRunDamage.mSupportSun,8);}
     }
     const auto hash = DamageStatsWire::Hash(writer.mData.data(), writer.mData.size());
     writer.Put(hash, 4);
@@ -368,7 +375,9 @@ bool DamageStats::LoadSnapshot(Board* board, const unsigned char* data, size_t s
     DamageStatsWire::Reader checksum(data + size - 4, 4);
     if (checksum.Get(4) != DamageStatsWire::Hash(data, size - 4)) return false;
     DamageStatsWire::Reader reader(data, size - 4);
-    if (reader.Get(4) != 0x31545344u || reader.Get(4) != 1 ||
+    if (reader.Get(4) != 0x31545344u) return false;
+    const auto version = reader.Get(4);
+    if ((version != 1 && version != 2) ||
         reader.Get(4) != static_cast<uint32_t>(run->mRunSeed) || reader.Get(4) != static_cast<uint32_t>(run->mMode)) return false;
     const uint64_t level = reader.Get(4), local = reader.Get(8);
     const uint64_t partial = reader.Get(1), count = reader.Get(1);
@@ -384,9 +393,11 @@ bool DamageStats::LoadSnapshot(Board* board, const unsigned char* data, size_t s
         row.mLevelDamage.mAll = reader.Get(8); row.mLevelDamage.mBoss = reader.Get(8);
         row.mRunDamage.mAll = reader.Get(8); row.mRunDamage.mBoss = reader.Get(8);
         row.mName = reader.Text();
+        if(version >= 2){row.mLevelDamage.mSupportSun=reader.Get(8);row.mRunDamage.mSupportSun=reader.Get(8);}
         if (!row.mPlayer || row.mSeat < 1 || row.mSeat > 6 || rowPartial > 1 ||
             !row.mLevelDamage.Valid() || !row.mRunDamage.Valid() ||
             row.mLevelDamage.mAll > row.mRunDamage.mAll || row.mLevelDamage.mBoss > row.mRunDamage.mBoss ||
+            row.mLevelDamage.mSupportSun > row.mRunDamage.mSupportSun ||
             row.mRunDamage.mBoss - row.mLevelDamage.mBoss > row.mRunDamage.mAll - row.mLevelDamage.mAll) return false;
         for (const auto& previous : rows) if (previous.mPlayer == row.mPlayer) return false;
         rows.push_back(row);
