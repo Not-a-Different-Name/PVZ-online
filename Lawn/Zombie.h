@@ -82,6 +82,9 @@ public:
     // @pvz-online: only red-eye/football run bosses use this marker; preserve raw save object layout.
     static const int RUN_BOSS_MARKER = -1;
     static const int CHOMPER_COPY_MARKER = -2;
+    static const int BASIC_BOSS_MINION_MARKER = -3;
+    static const int FOOTBALL_HELM_HEALTH = 1400;
+    static const int REDEYE_BODY_HEALTH = 6000;
     enum
     {
         ZOMBIE_WAVE_DEBUG = -1,
@@ -118,6 +121,7 @@ public:
     int                             mTargetCol;                                 //+0x80
     float                           mAltitude;                                  //+0x84
     bool                            mHitUmbrella;                               //+0x88
+    unsigned char mRunImitationForm = 0;
     Rect                            mZombieRect;                                //+0x8C
     Rect                            mZombieAttackRect;                          //+0x9C
     int                             mChilledCounter;                            //+0xAC

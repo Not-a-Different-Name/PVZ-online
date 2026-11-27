@@ -25,6 +25,7 @@ type Conn struct {
 	watchIdentity, watchJoinRound uint32
 	watchReserved                 uint8
 	watchDeadline                 time.Time
+	watchGraceUntil               atomic.Int64
 	watchSlot                     uint8
 	seatObserver, watchSource     bool
 	sharedRole                    uint8
@@ -141,7 +142,7 @@ func (c *Conn) writeLoop() {
 				return
 			}
 			if c.room.Load() != nil {
-				if time.Since(time.Unix(0, c.lastActive.Load())) > c.srv.idleTimeout {
+				if time.Now().UnixNano() >= c.watchGraceUntil.Load() && time.Since(time.Unix(0, c.lastActive.Load())) > c.srv.idleTimeout {
 					c.srv.logf("%s timed out (no data for %v)", c.remoteAddr(), c.srv.idleTimeout)
 					c.timedOut.Store(true)
 					c.srv.stats.timedOut.Add(1)
@@ -158,7 +159,12 @@ func (c *Conn) writeLoop() {
 
 // write 写一帧，带 10 秒写超时（对面不收也不许把写循环挂死）。写失败即断连。
 func (c *Conn) write(frame []byte) bool {
-	c.nc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	now := time.Now()
+	limit := 10 * time.Second
+	if now.UnixNano() < c.watchGraceUntil.Load() {
+		limit = 45 * time.Second
+	}
+	c.nc.SetWriteDeadline(now.Add(limit))
 	n, err := c.nc.Write(frame)
 	if err != nil || n != len(frame) {
 		c.srv.stats.writeErrors.Add(1)

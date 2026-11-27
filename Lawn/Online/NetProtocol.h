@@ -214,7 +214,7 @@ const uint16_t	PROTOCOL_VERSION	= 1;
 // Build73: Football boss bites for 60; Ravenous retains normal growth.
 // Build75: lily pads and flower pots can share a tile in either planting order.
 // Build77: butter coating DOT, percentage Scorched Earth and Jalapeno Embers.
-const uint16_t	MOD_BUILD			= 118; // Higher shared finale health; START is unchanged.
+const uint16_t	MOD_BUILD			= 120; // Team plant damage and support sun statistics.
 // @pvz-online: Build61 splits control buffs; all peers need the new nine-stack snapshot.
 const int ZOMBIE_BUFF_COUNT = RunZombieBuffRules::COUNT;
 
@@ -567,6 +567,8 @@ struct MsgPause
 
 // ESCAPED_ZOMBIE (MOD_BUILD 46): current HP and max HP travel together; bit 0 preserves run-boss identity.
 const uint8_t ESCAPED_FLAG_RUN_BOSS = 1;
+    const uint8_t ESCAPED_FLAG_BASIC_BOSS_MINION = 2;
+    const uint8_t ESCAPED_ZOMBIE_FLAGS = ESCAPED_FLAG_RUN_BOSS | ESCAPED_FLAG_BASIC_BOSS_MINION;
 struct MsgEscapedZombie
 {
 	uint8_t			mSrcSeat;

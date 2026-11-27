@@ -407,10 +407,17 @@ static const RunPlantUpgradeDef gRunPlantBuff2Defs[RUN_PLANT_BUFF2_COUNT] =
     { SeedType::SEED_STARFRUIT, "Forward Stars", "前扇星阵", "五枚星弹朝前半球扇形发射。", "Fires five stars into the forward half-plane.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
     { SeedType::SEED_STARFRUIT, "Twin Force", "重星", "星弹伤害翻倍，与追踪双向降低抽取权重。", "Star damage doubles. Soft exclusion with homing.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
     { SeedType::SEED_CATTAIL, "Sustained Lock", "锁敌升压", "连续攻击同一主目标，伤害和攻速各乘1.15，最高各+200%，换目标清零。", "Repeat main target: 15% compounded damage and fire rate, capped at +200% each.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
-    { SeedType::SEED_NONE, "All Bowling", "全员保龄球", "非灰烬植物变成保龄球，可在屋顶直接放置。原价50阳光为基准和下限，碰撞伤害按原价同比增加。", "Non-ash plants become bowling balls and can launch on roofs. Impact damage scales with base sun cost, with 50 as the baseline and minimum.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
+    { SeedType::SEED_NONE, "All Bowling", "全员保龄球", "非灰烬、非产阳光植物变成保龄球，可在屋顶直接放置。原价50阳光为基准和下限，碰撞伤害按原价同比增加。", "Non-ash, non-sun-producing plants become bowling balls and can launch on roofs. Impact damage scales with base sun cost, with 50 as the baseline and minimum.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
     { SEED_NONE, "Fourfold Garden", "四重花园", "每格最多叠种4株，所有层独立作战\n底座计入层数，保留水陆种植条件", "Stack up to 4 plants per tile; all layers act independently\nSupports count; terrain requirements remain", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
     { SEED_SEASHROOM, "Explosive Sea-shroom Bowling", "水兵菇爆炸保龄球", "种下后变成红色爆炸保龄球，撞到僵尸即引爆。保留卡片费用与冷却，可直接在屋顶发射。", "Plants a red explosive bowling nut that detonates on impact. Normal seed cost and recharge. Can launch directly on roofs.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
     { SEED_STARFRUIT, "Piercing Stars", "穿透星", "星弹穿透僵尸，与追踪星互斥。", "Stars pierce zombies. Mutually exclusive with Homing Stars.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_NONE, "Long Spikes", "延伸尖刺", "地刺类攻击范围向左右各延伸一格。车辆仍需触碰才扎胎。", "Spikes attack one tile farther in both directions. Vehicles must touch the plant to burst tires.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_NONE, "Unearth", "破土钩刺", "地刺类把从脚下经过的钻地矿工拉出地面。", "Spikes pull digging miners out as they pass underneath.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_NONE, "Split Fire", "分火标记", "投手优先攻击没有被其他在途投掷弹瞄准的敌人。", "Lobbers prioritize enemies without an incoming lobbed shot.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_UMBRELLA, "Lob Relay", "弹道接力", "主投掷弹失去目标后，途经保护伞时弹向全场最近的可命中敌人。每弹最多接力一次。", "A primary lob that loses its target can bounce once in Umbrella Leaf range toward the nearest eligible enemy anywhere on the lawn.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_IMITATER, "Free Imitation", "零费模仿", "模仿者的种植花费变为0。与整列模仿互斥。", "Imitater costs 0 sun to plant. Mutually exclusive with Column Imitation.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_IMITATER, "Column Imitation", "整列模仿", "模仿者花费翻倍，种下时在同列可种的格子各种一株。与零费模仿互斥。", "Imitater costs twice as much and plants in each eligible tile in its column. Mutually exclusive with Free Imitation.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
+    { SEED_IMITATER, "Complete Imitation", "全能模仿", "复制株获得该植物所有可用专属词条，未抽到的按一层。冲突形态在战前选定。", "The copy gains every available exclusive trait with at least one stack. Choose between conflicting forms before battle.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
 };
 
 const RunPlantUpgradeDef& GetRunPlantBuff2Def(int theIndex)
@@ -625,6 +632,11 @@ uint64_t GetRunChoicePlantMask(int theId)
         return (uint64_t(1) << SEED_PEASHOOTER) | (uint64_t(1) << SEED_SNOWPEA) |
             (uint64_t(1) << SEED_REPEATER) | (uint64_t(1) << SEED_THREEPEATER) |
             (uint64_t(1) << SEED_SPLITPEA) | (uint64_t(1) << SEED_GATLINGPEA);
+    if (theId == base + RUN_BUFF2_SPIKE_REACH || theId == base + RUN_BUFF2_SPIKE_DIGGER)
+        return (uint64_t(1) << SEED_SPIKEWEED) | (uint64_t(1) << SEED_SPIKEROCK) | (uint64_t(1) << SEED_TANGLEKELP);
+    if (theId == base + RUN_BUFF2_LOBBER_SPLIT)
+        return (uint64_t(1) << SEED_CABBAGEPULT) | (uint64_t(1) << SEED_KERNELPULT) |
+            (uint64_t(1) << SEED_MELONPULT) | (uint64_t(1) << SEED_WINTERMELON);
     SeedType plant = GetRunChoicePlant(theId);
     return plant >= 0 && plant < 64 ? uint64_t(1) << plant : 0;
 }
@@ -773,6 +785,9 @@ const char* GetRunChoicePlantName(int theId)
     const int base = RUN_BUFF_COUNT + RUN_PLANT_UPGRADE_COUNT;
     if (theId == base + RUN_BUFF2_SHARED_FUMES) return ModText::Tr("大喷菇 / 忧郁菇", "Fume / Gloom");
     if (theId == base + RUN_BUFF2_ROOF_PEAS) return ModText::Tr("豌豆类", "Pea shooters");
+    if (theId == base + RUN_BUFF2_SPIKE_REACH || theId == base + RUN_BUFF2_SPIKE_DIGGER)
+        return ModText::Tr("地刺类", "Spikes");
+    if (theId == base + RUN_BUFF2_LOBBER_SPLIT) return ModText::Tr("投手类", "Lobbers");
 	SeedType aPlant = GetRunChoicePlant(theId);
 	if (aPlant == SeedType::SEED_NONE) return NULL;
 	return GetRunPlantName(aPlant);

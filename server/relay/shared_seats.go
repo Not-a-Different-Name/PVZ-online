@@ -189,6 +189,9 @@ func (s *Server) handleSharedRole(r *Room, c *Conn, p []byte) {
 		}
 		c.sharedRequest = request
 		c.sharedRole = p[1]
+		if c.build >= finaleQuintileBuild && c.sharedRole == sharedWatch && !c.seatObserver {
+			c.watchGraceUntil.Store(time.Now().Add(90 * time.Second).UnixNano())
+		}
 		if c.sharedRole == sharedFight && !c.seatObserver || c.sharedRole == sharedWatch && c.seatObserver {
 			c.sharedRole = 0
 		}
@@ -227,6 +230,9 @@ func (s *Server) applySharedRole(r *Room, c *Conn, observer bool) {
 	r.flow.ack &^= bit
 	r.flow.applied &^= bit
 	if observer {
+		if c.build >= finaleQuintileBuild {
+			c.watchGraceUntil.Store(time.Now().Add(90 * time.Second).UnixNano())
+		}
 		r.broadcast(s, c, encodeFrame(msgSrvPeerLeave, encodePeerLeave(c.seat, peerLeaveQuit)))
 		return
 	}

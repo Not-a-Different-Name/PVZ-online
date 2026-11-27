@@ -193,6 +193,7 @@ public:
     bool                    mIsAsleep;                      //+0x143
     bool                    mIsOnBoard;                     //+0x144
     bool                    mHighlighted;                   //+0x145
+    unsigned char mRunImitationForm = 0;
     // @pvz-online: 缠绕海草「Entangle」多缠（批 13）：抓取开始时记下的额外目标（每层 +1、
     // 至多 2 只），与 mTargetZombieID 的主目标一起抓取/沉底/清场；抓取外恒 0 空槽。
     ZombieID                mExtraTanglekelpIDs[2];
@@ -252,6 +253,7 @@ public:
     int                     GetDamageRangeFlags(PlantWeapon thePlantWeapon = PlantWeapon::WEAPON_PRIMARY);
     Rect                    GetPlantRect();
     Rect                    GetPlantAttackRect(PlantWeapon thePlantWeapon = PlantWeapon::WEAPON_PRIMARY);
+    Rect                    GetSpikeContactRect() const;
     Zombie*                 FindSquashTarget();
     void                    UpdateSquash();
     /*inline*/ bool         NotOnGround();

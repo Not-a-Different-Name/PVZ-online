@@ -9,6 +9,7 @@ const (
 	finaleBossFlag       = 4
 	finaleBuild          = 117
 	finaleRebalanceBuild = 118
+	finaleQuintileBuild  = 119
 	finaleDamageFrame    = 32
 	finaleHealthFrame    = 33
 )
@@ -29,13 +30,16 @@ func newFinaleHealth(start []byte, players int, build uint16) finaleHealth {
 	if binary.LittleEndian.Uint16(start[16:]) != [...]uint16{25, 10, 5}[mode] {
 		return finaleHealth{}
 	}
-	base := uint32(600000)
+	base := uint64(600000)
+	if build >= finaleQuintileBuild {
+		base *= 4
+	}
 	// MOD117 clients reject health above their original six-player maximum.
 	if build < finaleRebalanceBuild {
-		base = [...]uint32{480000, 220000, 100000}[mode]
+		base = [...]uint64{480000, 220000, 100000}[mode]
 	}
-	maximum := base *
-		[...]uint32{80, 100, 125}[difficulty] * uint32(4+3*(players-1)) / 400
+	maximum := uint32(base *
+		[...]uint64{80, 100, 125}[difficulty] * uint64(4+3*(players-1)) / 400)
 	return finaleHealth{maximum: maximum, remaining: maximum, applied: make(map[uint32]uint32, players)}
 }
 

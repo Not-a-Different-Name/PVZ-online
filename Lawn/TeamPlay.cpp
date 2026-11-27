@@ -31,8 +31,8 @@ using namespace TeamProgressionView;
 namespace {
 std::map<LawnApp*,std::unique_ptr<TeamPlay>> controllers;
 const char* Names(int id) {
-    const char* zh[]={"军备共享","胜利驰援","跨场火力","战前补给","坚固阵线","快速整备","阳光接力","末位救援","应急维修","借兵增援","全队补给","冰封支援","烈焰支援","装甲支援"};
-    const char* en[]={"Shared arsenal","Victory relief","Cross-lawn firepower","Battle supplies","Fortified lines","Quick preparation","Sun relay","Last-seat rescue","Emergency repair","Borrowed reinforcements","Team supplies","Ice aid","Flame aid","Armor aid"};
+    const char* zh[]={"军备共享","胜利驰援","跨场火力","战前补给","坚固阵线","快速整备","阳光接力","末位救援","应急维修","借兵增援","全队补给","冰封支援","烈焰支援","装甲支援","逆势反攻"};
+    const char* en[]={"Shared arsenal","Victory relief","Cross-lawn firepower","Battle supplies","Fortified lines","Quick preparation","Sun relay","Last-seat rescue","Emergency repair","Borrowed reinforcements","Team supplies","Ice aid","Flame aid","Armor aid","Counteroffensive"};
     return id>=0&&id<BUFFS?ModText::Tr(zh[id],en[id]):"";
 }
 std::string Description(int id) {
@@ -51,6 +51,7 @@ std::string Description(int id) {
     case ICE_AID:return ModText::Tr("可以给队友送寒冰菇卡。白天也能立即冰冻。", "Give Ice-shroom cards. Freeze immediately, even by day.");
     case FIRE_AID:return ModText::Tr("可以给队友送辣椒卡。由队友选行使用。", "Give Jalapeno cards. Your teammate chooses the row.");
     case ARMOR_AID:return ModText::Tr("可以给队友送南瓜卡，保护关键植物。", "Give Pumpkin cards to protect key plants.");
+    case COUNTEROFFENSIVE:return ModText::Tr("每有一种已生效的僵尸强化，全队植物伤害额外 +15%。同类强化的层数只计一次。", "Team plant damage +15% for each active zombie buff. Extra stacks of the same buff do not add damage.");
     default:return "";}
 }
 bool Same(const Context&a,const Context&b){return a.run==b.run&&a.player==b.player&&a.level==b.level&&a.attempt==b.attempt&&a.term==b.term&&a.revision==b.revision;}
@@ -155,7 +156,7 @@ void TeamPlay::BeginContext() {
            (s.outgoing.level!=uint32_t(s.localLevel)||s.outgoing.attempt!=s.attempt))s.outgoing.phase=REJECTED;
         for(auto&receipt:s.receipts)if((receipt.strike.phase==ACCEPTED||receipt.strike.phase==COMMITTED)&&
            (receipt.strike.level!=uint32_t(s.localLevel)||receipt.strike.attempt!=s.attempt))receipt.strike.phase=REJECTED;
-        if(newLevel){s.baselinePackets.clear();s.baselineSun=0;s.restrictedSun=0;s.sentCards.clear();}
+        if(newLevel){s.levelSupportSun=0;s.baselinePackets.clear();s.baselineSun=0;s.restrictedSun=0;s.sentCards.clear();}
         wantsVote=false;baselineCaptured=false;recoverLawn=false;reportedClear=false;quote=0;++viewRevision;dirty=true;
         // Retry restores the start-of-battle sun/cards; issued relief remains a level-level event.
         if(s.reliefReceivedLevel==s.localLevel&&s.reliefReceivedAttempt!=s.attempt){s.reliefReceivedLevel=-1;s.reliefReceivedAttempt=0;}
@@ -340,6 +341,10 @@ void TeamPlay::StartSupport(uint64_t target,int row,int col,int seed) {
     for(int id=0;id<RUN_BUFF_COUNT+RUN_PLANT_UPGRADE_COUNT+RUN_PLANT_BUFF2_COUNT;++id)if(SnapshotBuffAllowed(id,seed)){
         int count=r->GetEffectiveBuffCount(id);if(count>0)strike.buffs.push_back({uint16_t(id),uint16_t(std::min(255,count))});}
     }
+    if(seed==SEED_CHERRYBOMB){
+        strike.damage=r->BoostTeamPlantDamage(strike.damage);
+        strike.scorchMultiplier=r->BoostTeamPlantDamage(strike.scorchMultiplier);
+    }
     if(strike.buffs.size()>16){notice=ModText::Tr("支援强化过多，未扣费","Too many aid traits; no sun spent");return;}
     if(s.outgoing.phase==DELIVERED||s.outgoing.phase==EXECUTED){
         if(s.sentCards.size()>=Admission::MAX_PLAYERS_HISTORY){
@@ -490,7 +495,12 @@ void TeamPlay::Handle(const TeamWire::Message&m) {
         const auto before=s;const auto previousStats=app->mDamageStats.SaveSnapshot();
         const uint64_t all=incoming.allDamage-out.allDamage,boss=incoming.bossDamage-out.bossDamage;
         if(boss>all)return;
-        if(out.phase!=EXECUTED&&out.phase!=DELIVERED)s.supportCount=TeamGoals::Add(s.supportCount,1);
+        if(out.phase!=EXECUTED&&out.phase!=DELIVERED){
+            s.supportCount=TeamGoals::Add(s.supportCount,1);
+            const uint64_t spent=std::min(static_cast<uint64_t>(out.cost), DamageStatsWire::LIMIT-s.supportSun);
+            s.supportSun+=spent;
+            if(out.level==static_cast<uint32_t>(s.localLevel))s.levelSupportSun+=spent;
+        }
         out.phase=incoming.phase;out.allDamage=incoming.allDamage;out.bossDamage=incoming.bossDamage;
         app->mDamageStats.AddSupportDamage(all,boss);dirty=true;
         if(!Save(true)){s=before;if(app->mBoard&&!previousStats.empty())app->mDamageStats.LoadSnapshot(app->mBoard,previousStats.data(),previousStats.size());return;}

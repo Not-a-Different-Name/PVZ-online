@@ -43,7 +43,7 @@ public:
         if(ok){mMatchRequestedMode=mode;mMatchJoining=true;std::copy(ticket,ticket+16,mMatchTicket);}
         return ok;
     }
-    bool SupportsBossFinale() const { return IsConnected() && IsRelay() && mFlowEnabled && mFinaleCapability && mMatchMode < 0; }
+    bool SupportsBossFinale() const { return IsConnected() && IsRelay() && mFlowEnabled && mFinaleCapability; }
     void TickBossFinale(int damage = 0);
     uint32_t FinaleMaximum() const { return mFinaleEpoch == mReadyEpoch ? mFinaleMaximum : 0; }
     uint32_t FinaleRemaining() const { return mFinaleRemaining; }
@@ -629,6 +629,7 @@ private:
     void HandleSharedRecovery(const uint8_t*,int);
     bool SendWatchRoomRejoin();
     void HandleWatchRoomRoster(const uint8_t*,int);
+    uint64_t mWatchRoleGraceUntil = 0;
     uint64_t mObserverBoard=0,mObserverQueryAt=0,mObserverKeepAt=0,mObserverLast=0,mObserverRequestAt=0,mObserverPendingAt=0;
     uint32_t mObserverLocalStream=0,mObserverRemoteStream=0,mObserverWatch=0,mObserverSeq=0;
     uint32_t mObserverEpoch=0,mObserverTerm=0;

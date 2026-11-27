@@ -33,6 +33,11 @@ func TestFinaleHealthScaling(t *testing.T) {
 		{finaleRebalanceBuild, 1, 2, 10, 6, 3562500},
 		{finaleRebalanceBuild, 0, 1, 25, 6, 2850000},
 		{finaleRebalanceBuild, 0, 2, 25, 6, 3562500},
+		{finaleQuintileBuild, 2, 0, 5, 1, 1920000},
+		{finaleQuintileBuild, 2, 1, 5, 2, 4200000},
+		{finaleQuintileBuild, 1, 2, 10, 6, 14250000},
+		{finaleQuintileBuild, 0, 2, 25, 6, 14250000},
+		{finaleQuintileBuild, 0, 1, 24, 6, 0},
 		{finaleRebalanceBuild, 0, 1, 24, 6, 0},
 		{finaleRebalanceBuild, 3, 1, 25, 6, 0},
 	} {
@@ -60,6 +65,7 @@ func TestFinaleHealthBroadcast(t *testing.T) {
 	t.Run("MOD117 quick normal", func(t *testing.T) { testFinaleHealthBroadcast(t, finaleBuild, 2, 1, 5, 175000) })
 	t.Run("MOD118 quick normal", func(t *testing.T) { testFinaleHealthBroadcast(t, finaleRebalanceBuild, 2, 1, 5, 1050000) })
 	t.Run("MOD118 standard hard", func(t *testing.T) { testFinaleHealthBroadcast(t, finaleRebalanceBuild, 1, 2, 10, 1312500) })
+	t.Run("MOD119 full hard", func(t *testing.T) { testFinaleHealthBroadcast(t, finaleQuintileBuild, 0, 2, 25, 5250000) })
 	t.Run("MOD118 full hard", func(t *testing.T) { testFinaleHealthBroadcast(t, finaleRebalanceBuild, 0, 2, 25, 1312500) })
 }
 
@@ -118,4 +124,21 @@ func testFinaleHealthBroadcast(t *testing.T, build uint16, mode, difficulty byte
 	damage(host, 1, maximum-2000)
 	expect(host, 1, 0, maximum-2000)
 	expect(guest, 2, 0, 5000)
+}
+
+func TestMatchFinaleUsesBuildSpecificPreset(t *testing.T) {
+	for _, build := range []uint16{finaleRebalanceBuild, finaleQuintileBuild} {
+		for mode := byte(0); mode <= 2; mode++ {
+			r := Room{sharedBuild: build, matchMode: mode, matchPreset: 1}
+			start := finaleTestStart(mode, 1, 0, 2)
+			start[20], start[21], start[27], start[29] = 1, 1, 1, 1
+			if r.matchStartValid(start) != (build == finaleRebalanceBuild) {
+				t.Fatalf("build %d mode %d accepted the wrong no-finale preset", build, mode)
+			}
+			start[24] |= finaleBossFlag
+			if r.matchStartValid(start) != (build == finaleQuintileBuild) {
+				t.Fatalf("build %d mode %d accepted the wrong finale preset", build, mode)
+			}
+		}
+	}
 }

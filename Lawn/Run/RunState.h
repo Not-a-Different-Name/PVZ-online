@@ -72,7 +72,7 @@ public:
 	// （高级选项「僵尸 buff」0/1/2，0 = 不开）。
 	enum
 	{
-		ZOMBIE_BUFF_SWIFT = 0,		// 迅捷：移速 +30%/层
+		ZOMBIE_BUFF_SWIFT = 0,		// 迅捷：按场景提升移速
 		ZOMBIE_BUFF_IRON = 1,		// 铁壁：生命 ×1.5/层
 		ZOMBIE_BUFF_HEARTGUARD = 2,	// 护心（56 改版：最高一层）：首次大额伤害封顶 200；只挡一次
 		ZOMBIE_BUFF_RAVENOUS = 3,	// 狂食：每口啃咬 ×2/层
@@ -102,7 +102,7 @@ public:
 	// 校验都按它封口，让 mLevelIndex 永远合法（IsComplete 对无尽档恒假，见下）。
 	static const int	RUN_ENDLESS_LEVEL_COUNT	= 60000;
 	static const int	RUN_SEED_SLOTS		= 10;	// 种子槽固定 10 格（= SEEDBANK_MAX 上限；覆盖原版 mPurchases+6 规则；2026-10-11 8→10，闯关+无尽）
-	static const int	RUN_POOL_MAX		= 48;	// 卡池上限 = 全部植物
+	static const int	RUN_POOL_MAX		= NUM_SEEDS_IN_CHOOSER;	// 常规植物和模仿者
 	static const int	RUN_CHOICES			= 3;	// 一屏摆几张卡
 	// @pvz-online: mBuffChoices 的空缺哨兵（方案 §2.4 的防御守卫）：候选不足三条时多出来的
 	// 格子填它——不是合法 id（全局 9 + 单株 48 + 第二 buff 39 都够不到），选择函数与
@@ -302,9 +302,9 @@ public:
     }
     // The finale keeps the same base health in all campaign lengths.
     static constexpr int FinaleHealthFor(int diff, int players = 1) {
-        constexpr int base = 600000;
+        constexpr int64_t base = 2400000;
         constexpr int difficulty[] = {80, 100, 125};
-        return base * difficulty[diff] * (4 + 3 * (players - 1)) / 400;
+        return static_cast<int>(base * difficulty[diff] * (4 + 3 * (players - 1)) / 400);
     }
     int FinaleHealth() const { return FinaleHealthFor(mDiff); }
 
@@ -347,17 +347,17 @@ public:
 	int					ZombieBuffCount(int theId) const
 	{
 		if (theId < 0 || theId >= RUN_ZOMBIE_BUFF_COUNT) return 0;
-		return (int)mZombieBuffStacks[theId];
+		return theId == ZOMBIE_BUFF_SWIFT ? int(mZombieBuffStacks[theId] != 0) : int(mZombieBuffStacks[theId]);
 	}
 	bool                CanAddZombieBuffStack(int theId) const
 	{
 		if (theId < 0 || theId >= RUN_ZOMBIE_BUFF_COUNT) return false;
         if (ZombieBuffCount(theId) >= 255) return false;
         if (theId >= RunSpeciesRules::PRE_SPECIES_COUNT && ZombieBuffCount(theId) >= RunSpeciesRules::MaxStacks(theId)) return false;
+        if (theId == ZOMBIE_BUFF_SWIFT) return ZombieBuffCount(theId) == 0;
         if (theId == ZOMBIE_BUFF_RAVENOUS && ZombieBuffCount(ZOMBIE_BUFF_GHOSTWALK) > 0) return false;
         if (IsNewEndless()) {
-            if(theId==ZOMBIE_BUFF_SWIFT && ZombieBuffSpeedPermille()*ZombieSpeedGrowthPermille()>=4000000)return false;
-            const int caps[RUN_ZOMBIE_BUFF_COUNT]={10,12,1,5,50,1,1,1,1,255,2,255,1,255,255,255,255,1,1,1};
+            const int caps[RUN_ZOMBIE_BUFF_COUNT]={1,12,1,5,50,1,1,1,1,255,2,255,1,255,255,255,255,1,1,1};
             if(ZombieBuffCount(theId)>=caps[theId])return false;
         }
 		return (theId != ZOMBIE_BUFF_STEADFAST && theId != ZOMBIE_BUFF_SOFTRESIST &&
@@ -372,7 +372,9 @@ public:
 	// 各条效果的消费端换算（整数千分比/点值，饱和封顶；层 0 = 无效果——护心/再生返回 0
 	// 即"不生效"）。免硬控/软控缩时/墓碑者/无视阻挡是 ≥1 判定，直接走 ZombieBuffCount。
 	// 数值出处与调整史见 docs/07。
-	int					ZombieBuffSpeedPermille() const;		// 迅捷：1000+300×层，封顶 4000（×4）
+	int					ZombieBuffSpeedPermille() const;
+    int BoostTeamPlantDamage(int damage) const;
+    int TeamPlantDamagePermille() const;
 	int					ZombieBuffHealthPermille() const;		// 铁壁：1.5^层 千分比（逐层截尾），封顶 100000（×100）
 	int					ZombieBuffSingleHitCap() const;			// 护心（56 最高一层）：≥1 层恒 200；0 = 不封顶
 	int					ZombieBuffBitePermille() const;			// 狂食：2^层 千分比，封顶 32000（×32）
@@ -395,6 +397,7 @@ public:
 	// 卡池里还有没到手的植物（种子屏才有候选）。玩家最多能拿到 48 株，关数一多每关的
 	// 植物奖（2/6/10 株）必然把候选抽干——抽干了就不再发植物屏，只发增益屏。
 	bool				CanOfferPlantPick() const;
+	bool				CanOfferImitater() const;
 	bool				HasPendingPick() const { return mPendingPlantPicks > 0 || mPendingBuffPicks > 0; }
 	// 这一屏发的是植物（true）还是 buff（false）。
 	bool				IsPlantPick() const { return mPendingPlantPicks > 0; }
@@ -458,7 +461,10 @@ public:
 	bool				IsComplete() const { return mMode != RUN_MODE_ENDLESS && mLevelIndex >= GetLevelCount(); }
 	// @pvz-online: 无尽档判定（无尽续草坪批）：草坪原地续关的几个分叉口都问这一句。
 	bool				IsEndless() const { return mMode == RUN_MODE_ENDLESS; }
-    bool                mNextDifficultyPending = false;
+    bool mPlantBuffRemovalUsed = false;
+    bool CanRemovePlantBuff(int id) const;
+    bool RemovePlantBuff(int id, int profileId);
+    bool mNextDifficultyPending = false;
     void                AdvanceLevel() {
         if (IsEndless() && mLevelIndex >= RUN_ENDLESS_LEVEL_COUNT - 1) return;
         ++mLevelIndex;

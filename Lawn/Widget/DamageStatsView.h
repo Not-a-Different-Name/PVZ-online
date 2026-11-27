@@ -3,6 +3,7 @@
 #include "CoopHud.h"
 #include "RunInfoView.h"
 #include "../System/DamageStats.h"
+#include "../System/PlayerInfo.h"
 #include <algorithm>
 #include <chrono>
 
@@ -19,13 +20,14 @@ inline RunInfoView& BuffView()
     return view;
 }
 
-inline Rect SettingsEntry() { return Rect(184, 568, 54, 26); }
-inline Rect TotalEntry() { return Rect(242, 568, 124, 26); }
-inline Rect BossEntry() { return Rect(370, 568, 124, 26); }
-inline Rect Panel() { return Rect(152, 122, 496, 398); }
-inline Rect Back() { return Rect(536, 132, 96, 34); }
-inline Rect Previous() { return Rect(168, 470, 116, 34); }
-inline Rect Next() { return Rect(516, 470, 116, 34); }
+inline Rect StatsEntry() { return Rect(184, 568, 54, 26); }
+inline Rect MetricEntry(int index) { return Rect(242 + 84 * index, 568, 82, 26); }
+inline Rect Panel() { return Rect(88, 120, 624, 400); }
+inline Rect Back() { return Rect(604, 132, 90, 34); }
+inline Rect Settings() { return Rect(504, 132, 90, 34); }
+inline Rect ScopeChoice(int choice) { return Rect(110 + 94 * choice, 178, 86, 28); }
+inline Rect Previous() { return Rect(108, 470, 116, 34); }
+inline Rect Next() { return Rect(576, 470, 116, 34); }
 inline Rect SettingChoice(int row, int choice) { return Rect(352 + choice * 140, 214 + row * 70, 128, 38); }
 
 inline bool Available(Board* board)
@@ -84,11 +86,14 @@ inline int Hit(Board* board, int x, int y)
         return std::max(0, action);
     }
     if (BuffEntry().Contains(x, y)) return 5;
-    if (SettingsEntry().Contains(x, y)) return 3;
-    if (stats.ShowTotal() && TotalEntry().Contains(x, y)) return 1;
-    if (stats.ShowBoss() && BossEntry().Contains(x, y)) return 2;
+    if (StatsEntry().Contains(x, y) || (stats.ShowTotal() && MetricEntry(0).Contains(x,y)) ||
+        (stats.ShowBoss() && MetricEntry(1).Contains(x,y)) || MetricEntry(2).Contains(x,y)) return 1;
     if (!stats.mOpen) return -1;
     if (Back().Contains(x, y)) return 4;
+    if (stats.mOpen == 1 && Settings().Contains(x,y)) return 3;
+    if (stats.mOpen == 1)
+        for (int choice = 0; choice < 2; ++choice)
+            if (ScopeChoice(choice).Contains(x,y)) return 10 + choice;
     if (stats.mOpen == 3)
     {
         for (int row = 0; row < 3; ++row)
@@ -115,7 +120,24 @@ inline void Action(Board* board, int action)
             return;
         }
         if (action == 100) stats.mOpen = 0;
-        else BuffView().Act(action, board->mApp->GetRunState());
+        else if (action >= 560 && action <= 562) {
+            auto& view = BuffView();
+            auto* run = board->mApp->GetRunState();
+            const int id = view.SelectedRemoval(run);
+            if (action == 560 && id >= 0) {
+                view.confirmRemoveId = id;
+                view.removalSaveFailed = false;
+            } else if (action == 561 && id >= 0 && view.confirmRemoveId == id && board->mApp->mPlayerInfo) {
+                view.removalSaveFailed = !run->RemovePlantBuff(id, board->mApp->mPlayerInfo->mId);
+                if (!view.removalSaveFailed) {
+                    view.confirmRemoveId = -1;
+                    view.Flip(0, run);
+                }
+            } else if (action == 562) {
+                view.confirmRemoveId = -1;
+                view.removalSaveFailed = false;
+            }
+        } else BuffView().Act(action, board->mApp->GetRunState());
         return;
     }
     if (action == 5)
@@ -127,13 +149,13 @@ inline void Action(Board* board, int action)
         stats.mOpen = CoopHud::RUN_INFO_PANEL;
         return;
     }
-    if (action >= 1 && action <= 3)
+    if (action == 1 || action == 3)
     {
         stats.mOpen = stats.mOpen == action ? 0 : action;
         stats.mPage = 0;
         return;
     }
-    if (action == 4) { stats.mOpen = 0; return; }
+    if (action == 4) { stats.mOpen = stats.mOpen == 3 ? 1 : 0; return; }
     if (action >= 10 && action <= 15)
     {
         const int row = (action - 10) / 2, choice = (action - 10) % 2;
@@ -203,29 +225,28 @@ inline void Draw(Board* board, Graphics* graphics)
     const auto* local = stats.Local();
     DamageStatsWire::Counters counters;
     if (local) counters = stats.WholeRun() ? local->mRunDamage : local->mLevelDamage;
-    Button(board, graphics, SettingsEntry(), ModText::Tr("统计", "DMG"), 3, stats.mOpen == 3);
-    if (stats.ShowTotal())
-    {
-        const auto label = std::string(ModText::Tr("伤害 ", "All ")) + ShortNumber(counters.mAll);
-        Button(board, graphics, TotalEntry(), label.c_str(), 1, stats.mOpen == 1);
-    }
-    if (stats.ShowBoss())
-    {
-        const auto label = std::string("BOSS ") + ShortNumber(counters.mBoss);
-        Button(board, graphics, BossEntry(), label.c_str(), 2, stats.mOpen == 2);
+    Button(board, graphics, StatsEntry(), ModText::Tr("统计", "Stats"), 1, stats.mOpen == 1);
+    const char* metrics[] = {ModText::Tr("伤害", "DMG"), "BOSS", ModText::Tr("支援", "Aid")};
+    const uint64_t localValues[] = {counters.mAll, counters.mBoss, counters.mSupportSun};
+    for (int index = 0; index < 3; ++index) {
+        if ((index == 0 && !stats.ShowTotal()) || (index == 1 && !stats.ShowBoss())) continue;
+        const auto rect = MetricEntry(index);
+        Button(board, graphics, rect, "", 1, stats.mOpen == 1);
+        SeatUi::Text(graphics, std::string(metrics[index]) + " " + ShortNumber(localValues[index]),
+            rect.mX + 3, rect.mY + 18, rect.mWidth - 6, 13, Color(245, 230, 165), true);
     }
     if (!stats.mOpen) return;
     SeatUi::Panel(graphics, Panel());
-    const char* title = stats.mOpen == 3 ? ModText::Tr("高级选项 · 伤害统计", "Advanced / Damage statistics") :
-        stats.mOpen == 2 ? ModText::Tr("BOSS伤害统计", "Boss damage") : ModText::Tr("总伤害统计", "Total damage");
-    SeatUi::Text(graphics, title, 172, 160, 352, 24, Color(245, 230, 165));
+    const char* title = stats.mOpen == 3 ? ModText::Tr("统计显示设置", "Statistics settings") :
+        ModText::Tr("队伍统计", "Team statistics");
+    SeatUi::Text(graphics, title, 110, 161, 350, 24, Color(245, 230, 165));
     Button(board, graphics, Back(), ModText::Tr("返回", "Back"), 4);
     if (stats.mOpen == 3)
     {
-        const char* captions[] = {ModText::Tr("统计范围", "Scope"), ModText::Tr("总统计显示", "Total display"), ModText::Tr("BOSS统计显示", "Boss display")};
+        const char* captions[] = {ModText::Tr("统计范围", "Scope"), ModText::Tr("总伤害快捷显示", "Total HUD display"), ModText::Tr("BOSS伤害快捷显示", "Boss HUD display")};
         for (int row = 0; row < 3; ++row)
         {
-            SeatUi::Text(graphics, captions[row], 174, 241 + row * 70, 170, 20, Color(230, 225, 205));
+            SeatUi::Text(graphics, captions[row], 110, 241 + row * 70, 230, 20, Color(230, 225, 205));
             for (int choice = 0; choice < 2; ++choice)
             {
                 const char* label = row == 0 ? (choice ? ModText::Tr("本轮", "Run") : ModText::Tr("本关", "Level")) :
@@ -235,15 +256,23 @@ inline void Draw(Board* board, Graphics* graphics)
             }
         }
         SeatUi::Paragraph(graphics, stats.mSettingsError ? ModText::Tr("设置未保存，请检查可用存储后重试。", "Settings were not saved. Check storage and retry.") :
-            ModText::Tr("仅修改本机显示；总统计包含BOSS伤害。\n关闭显示或切换范围不会清空计数。", "Local display only; total includes boss damage.\nSwitches and scope changes do not clear damage."),
+            ModText::Tr("仅修改本机显示；总统计包含BOSS伤害。\n关闭快捷显示或切换范围不会清空计数。", "Local display only; total includes boss damage.\nSwitches and scope changes do not clear damage."),
             Rect(174, 426, 448, 70), 18, Color(215, 210, 190));
         return;
     }
     const auto rows = Rows(board);
     const int pages = std::max(1, static_cast<int>((rows.size() + 5) / 6));
     stats.mPage = std::min(stats.mPage, pages - 1);
-    const auto scope = stats.WholeRun() ? ModText::Tr("本轮累计", "Whole run") : ModText::Tr("本关", "Current level");
-    SeatUi::Text(graphics, scope, 174, 192, 440, 18, Color(215, 210, 190));
+    Button(board, graphics, Settings(), ModText::Tr("设置", "Settings"), 3);
+    Button(board, graphics, ScopeChoice(0), ModText::Tr("本关", "Level"), 10, !stats.WholeRun());
+    Button(board, graphics, ScopeChoice(1), ModText::Tr("本局", "Run"), 11, stats.WholeRun());
+    const int columns[] = {303, 434, 565};
+    const char* headings[] = {ModText::Tr("总伤害", "Total damage"),
+        ModText::Tr("BOSS 伤害", "Boss damage"), ModText::Tr("支援阳光", "Aid sun")};
+    SeatUi::Strip(graphics, Rect(106, 214, 588, 31));
+    SeatUi::Text(graphics, ModText::Tr("玩家", "Player"), 118, 236, 180, 17, Color(245, 230, 165));
+    for (int i = 0; i < 3; ++i)
+        SeatUi::Text(graphics, headings[i], columns[i], 236, 122, 17, Color(245, 230, 165), true);
     auto* session = RoomPresentation::Session(board->mApp);
     const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -262,15 +291,18 @@ inline void Draw(Board* board, Graphics* graphics)
         else if (!row.mUpdated || now - row.mUpdated > 3000) name += ModText::Tr("（未同步）", " (stale)");
         if (row.mPartial) name += "*";
         const auto& damage = stats.WholeRun() ? row.mRunDamage : row.mLevelDamage;
-        const auto number = !own && !row.mSequence && !damage.mAll ? std::string("--") :
-            std::to_string(stats.mOpen == 2 ? damage.mBoss : damage.mAll);
-        const int baseline = 228 + index * 36;
-        SeatUi::Text(graphics, name, 174, baseline, 218, 18, Color(235, 230, 205));
-        int numberSize = 18;
-        while (numberSize > 10 && SeatUi::Width(number, numberSize) > 226) --numberSize;
-        SeatUi::Text(graphics, number, 398, baseline, 226, numberSize, Color(175, 245, 120), true);
+        const uint64_t values[] = {damage.mAll, damage.mBoss, damage.mSupportSun};
+        const int baseline = 267 + index * 32;
+        SeatUi::Text(graphics, name, 118, baseline, 181, 17, Color(235, 230, 205));
+        for (int column = 0; column < 3; ++column) {
+            const auto number = !own && !row.mSequence && !values[column] ? std::string("--") : std::to_string(values[column]);
+            int fontSize = 17;
+            while (fontSize > 10 && SeatUi::Width(number,fontSize) > 122) --fontSize;
+            SeatUi::Text(graphics, number, columns[column], baseline, 122, fontSize,
+                column == 2 ? Color(245, 218, 116) : Color(175, 245, 120), true);
+        }
     }
-    SeatUi::Text(graphics, ModText::Tr("* 历史不完整；离线/未同步显示最后记录", "* Partial history; offline/stale values are last known"), 174, 454, 448, 16, Color(205, 200, 180));
+    SeatUi::Text(graphics, ModText::Tr("* 历史不完整。支援阳光仅计已送达的支援卡。", "* Partial history. Aid sun counts delivered cards."), 110, 457, 582, 16, Color(205, 200, 180));
     Button(board, graphics, Previous(), ModText::Tr("上一页", "Previous"), 20);
     Button(board, graphics, Next(), ModText::Tr("下一页", "Next"), 21);
     SeatUi::Text(graphics, std::to_string(stats.mPage + 1) + " / " + std::to_string(pages), 300, 494, 200, 18, Color(235, 225, 190), true);

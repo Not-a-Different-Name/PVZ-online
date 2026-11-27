@@ -1374,8 +1374,10 @@ void LawnApp::UpdateOnlineRelay()
         const auto type=static_cast<ZombieType>(aMsg.mZombieType);
         const bool boss=(aMsg.mFlags & NetProto::ESCAPED_FLAG_RUN_BOSS)!=0;
         if(aMsg.mRow>=MAX_GRID_SIZE_Y || type<0 || type>=ZombieType::NUM_ZOMBIE_TYPES ||
-            aMsg.mBodyHealth<=0 || (aMsg.mFlags & ~NetProto::ESCAPED_FLAG_RUN_BOSS) ||
-            (boss && type!=ZombieType::ZOMBIE_REDEYE_GARGANTUAR &&
+            aMsg.mBodyHealth<=0 || (aMsg.mFlags & ~NetProto::ESCAPED_ZOMBIE_FLAGS) ||
+            ((aMsg.mFlags & NetProto::ESCAPED_FLAG_BASIC_BOSS_MINION) &&
+                (boss || (type != ZOMBIE_NORMAL && type != ZOMBIE_TRAFFIC_CONE && type != ZOMBIE_PAIL))) ||
+            (boss && type!=ZombieType::ZOMBIE_NORMAL && type!=ZombieType::ZOMBIE_REDEYE_GARGANTUAR &&
                 type!=ZombieType::ZOMBIE_FOOTBALL && type!=ZombieType::ZOMBIE_ZAMBONI)) {
             mOnlineSession->TakePendingEscapedZombie(aMsg);
             TodLog("[net] rejected invalid relayed zombie: row %u type %u hp %d",
@@ -2150,7 +2152,7 @@ void LawnApp::StartRun(int theRunMode, int theRunDiff, int theRunScale, int theR
     if(mOnlineSession && mOnlineSession->IsConnected() && mOnlineSession->mMatchMode>=0) {
         theRunMode=mOnlineSession->mMatchMode;theRunDiff=theRunScale=theRunTempo=1;
         theZombotany=theEndlessScene=theBuffMult=theLadder=theSpeedTier=theEndlessOptions=0;
-        theBossFlag=2;theZombieBuff=1;theFirstWave=1;
+        theBossFlag=2 | (mOnlineSession->SupportsBossFinale() ? RunState::BOSS_FINALE : 0);theZombieBuff=1;theFirstWave=1;
     }
     if(theRunMode==RunState::RUN_MODE_ENDLESS && !EndlessSaves::ArchiveLegacy(mPlayerInfo->mId,theEndlessScene)) {
         PlayerMessageBox::Show(this,DIALOG_MESSAGE,ModText::Tr("无法开始","Cannot start"),ModText::Tr("请检查可用空间后重试。","Check storage and retry."));return;

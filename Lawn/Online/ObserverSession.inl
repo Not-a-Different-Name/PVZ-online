@@ -29,11 +29,12 @@ void NetSession::ObserverV2Tick(){
  // P2P 打洞（P2P-a）：能力查询每 2 秒直到中继 ACK；链上之后每拍泵问候/探测，结果回给中继。
  TickObserverDirect(now);
  if(mObserverWatch){
-  if(!CanWatchSeat(mWatchTargetSeat)||(!mObserverReceived&&now-mObserverPendingAt>=60000)){
+  const bool slowRoleChange = mObserverPendingAt < mWatchRoleGraceUntil;
+  if(!CanWatchSeat(mWatchTargetSeat)||(!mObserverReceived&&now-mObserverPendingAt>=(slowRoleChange ? 120000u : 60000u))){
    EndWatch(true);mWatchEndPending=WatchEnd::TIMEOUT;
   }else if(mObserverReceived && now-mObserverRequestAt>=5000 && (SupportsWatchRoom() || mTransport==Transport::DIRECT)){
    BeginWatch(mWatchTargetSeat);
-  }else if(!mObserverReceived&&now-mObserverLast>=12000){
+  }else if(!mObserverReceived&&now-mObserverLast>=(slowRoleChange ? 30000u : 12000u)){
    if(mObserverTries>=3){EndWatch(true);mWatchEndPending=WatchEnd::TIMEOUT;}
    else if(!ObserverRequestCooldown()){
     const auto start=mObserverPendingAt;const auto tries=mObserverTries;const auto seat=mWatchTargetSeat;

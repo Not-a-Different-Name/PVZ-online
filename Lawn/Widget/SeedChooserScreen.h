@@ -32,6 +32,7 @@ public:
     int                     mRefreshCounter;                   //+0x30
     SeedType                mImitaterType;                     //+0x34
     bool                    mCrazyDavePicked;                  //+0x38
+    unsigned char mRunImitationForm = 0;
 };
 
 class SeedChooserScreen : public Widget

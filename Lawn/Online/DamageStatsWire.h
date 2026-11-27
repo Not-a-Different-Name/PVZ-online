@@ -17,7 +17,8 @@ struct Counters
 {
     uint64_t mAll = 0;
     uint64_t mBoss = 0;
-    bool Valid() const { return mBoss <= mAll && mAll <= LIMIT; }
+    uint64_t mSupportSun = 0;
+    bool Valid() const { return mBoss <= mAll && mAll <= LIMIT && mSupportSun <= LIMIT; }
     void Add(uint64_t amount, bool boss)
     {
         const uint64_t accepted = amount < LIMIT - mAll ? amount : LIMIT - mAll;
@@ -38,6 +39,7 @@ struct Snapshot
         return mOp <= RELAY && mMode <= 3 && mPartial <= 1 && mAttempt &&
             mLevelDamage.Valid() && mRunDamage.Valid() &&
             mLevelDamage.mAll <= mRunDamage.mAll && mLevelDamage.mBoss <= mRunDamage.mBoss &&
+            mLevelDamage.mSupportSun <= mRunDamage.mSupportSun &&
             mRunDamage.mBoss - mLevelDamage.mBoss <= mRunDamage.mAll - mLevelDamage.mAll &&
             (mOp == BEGIN || (mPlayer && mSequence && mSeat >= 1 && mSeat <= 6)) &&
             mName[NAME_BYTES - 1] == 0;
@@ -107,12 +109,13 @@ inline std::vector<unsigned char> Encode(const Snapshot& snapshot)
     writer.Put(snapshot.mLevelDamage.mAll, 8); writer.Put(snapshot.mLevelDamage.mBoss, 8);
     writer.Put(snapshot.mRunDamage.mAll, 8); writer.Put(snapshot.mRunDamage.mBoss, 8);
     writer.Text(snapshot.mName);
+    writer.Put(snapshot.mLevelDamage.mSupportSun, 8); writer.Put(snapshot.mRunDamage.mSupportSun, 8);
     return writer.mData;
 }
 
 inline bool Decode(const unsigned char* bytes, size_t size, Snapshot& snapshot)
 {
-    if (size != 134) return false;
+    if (size != 134 && size != 150) return false;
     Reader reader(bytes, size);
     snapshot.mSrc = static_cast<uint8_t>(reader.Get(1)); snapshot.mDst = static_cast<uint8_t>(reader.Get(1));
     snapshot.mOp = static_cast<uint8_t>(reader.Get(1)); snapshot.mSeat = static_cast<uint8_t>(reader.Get(1));
@@ -122,6 +125,8 @@ inline bool Decode(const unsigned char* bytes, size_t size, Snapshot& snapshot)
     snapshot.mLevelDamage.mAll = reader.Get(8); snapshot.mLevelDamage.mBoss = reader.Get(8);
     snapshot.mRunDamage.mAll = reader.Get(8); snapshot.mRunDamage.mBoss = reader.Get(8);
     const auto name = reader.Text();
+    snapshot.mLevelDamage.mSupportSun = size == 150 ? reader.Get(8) : 0;
+    snapshot.mRunDamage.mSupportSun = size == 150 ? reader.Get(8) : 0;
     std::memset(snapshot.mName, 0, sizeof(snapshot.mName));
     std::memcpy(snapshot.mName, name.data(), name.size());
     return reader.mOk && reader.mOffset == size && snapshot.Valid();

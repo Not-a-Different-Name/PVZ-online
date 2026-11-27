@@ -726,7 +726,8 @@ void NetSession::Update()
 		// 照旧 5 秒判死走老路。
 		if (mTransport == Transport::RELAY)
 		{
-			if (mFramesSincePacket > RECONNECT_SILENCE_FRAMES)
+			const int silenceLimit = ObserverNow() < mWatchRoleGraceUntil ? 6000 : RECONNECT_SILENCE_FRAMES;
+			if (mFramesSincePacket > silenceLimit)
 			{
 				EnterReconnecting();
 				UpdateStatusText();	// 同上：沉默进重连的那一帧也要就地刷新状态行
@@ -1657,7 +1658,7 @@ bool NetSession::SendObserverV2Frame(uint8_t,const ObserverWireV2::Frame&){retur
 
 void NetSession::ResetToOff()
 {
-    mWatchSlot=0;mWatchRoom=false;mWatchViewerMask=0;mWatchRequest=mWatchPromotion=0;mWatchDirectoryJoin=false;mWatchPrivate=false;mWatchViewers={};mWatchOrder={};
+    mWatchRoleGraceUntil=0;mWatchSlot=0;mWatchRoom=false;mWatchViewerMask=0;mWatchRequest=mWatchPromotion=0;mWatchDirectoryJoin=false;mWatchPrivate=false;mWatchViewers={};mWatchOrder={};
     mSharedRoom=mSharedRecovery=mSharedRoomEntry=false;mSharedFlags=mSharedSources=0;mSharedSourceSent=2;
     mSharedCompleteMenuEpoch=0;
     mSharedTerm=mSharedEpoch=0;mSharedMembers={};mSharedOrder={};
@@ -2762,7 +2763,7 @@ void NetSession::HandleControlFrame(uint16_t theType, const uint8_t* thePayload,
 
  if(theType==NetProto::MSG_SRV_FLOW){HandleFlowState(thePayload,theSize);return;}
  if(theType==0xF02C){
-     mFinaleCapability=IsRelay() && theSize==1 && thePayload[0]==1;
+     mFinaleCapability=IsRelay() && theSize==1 && thePayload[0]==2;
      return;
  }
     if(mTransport==Transport::RELAY && theType==0xF026) {

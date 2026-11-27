@@ -75,7 +75,7 @@ RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessSc
 	mScaleSel = RunState::RUN_SCALE_STD;
 	mTempoSel = RunState::RUN_TEMPO_STD;
 	mZombotanySel = 0;
-	mBossSel = 2;							// 默认末关+场景3（2026-10-16 用户令；无尽档恒按关处理）
+	mBossSel = 2 | RunState::BOSS_FINALE;							// 默认末关+场景3（2026-10-16 用户令；无尽档恒按关处理）
 	mBuffMultSel = 0;
 	mLadderSel = RunState::RUN_LADDER_STD;	// 默认 = 现状 ×1.33 档（MOD_BUILD 45）
 	mZombieBuffSel = 1;						// 默认每场景 1 条（2026-10-16 用户令「默认带僵尸buff」）

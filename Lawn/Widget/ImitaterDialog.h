@@ -7,6 +7,8 @@ class ToolTipWidget;
 class ImitaterDialog : public LawnDialog
 {
 public:
+    SeedType mPendingImitation = SEED_NONE;
+    void ChooseImitation(SeedType target, unsigned char form);
     ToolTipWidget*          mToolTip;
     SeedType                mToolTipSeed;
 

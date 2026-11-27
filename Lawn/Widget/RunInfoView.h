@@ -18,6 +18,19 @@ public:
     int page = 0;
     int selected = 0;
     int detailPage = 0;
+    int confirmRemoveId = -1;
+    bool removalSaveFailed = false;
+
+    static Sexy::Rect RemoveButton() { return Sexy::Rect(551, 517, 185, 34); }
+    static Sexy::Rect CancelRemove() { return Sexy::Rect(430, 517, 111, 34); }
+    int SelectedRemoval(const RunState* run) const {
+        if (!run || (tab != 1 && tab != 2)) return -1;
+        const auto entries = Entries(run);
+        if (selected < 0 || selected >= static_cast<int>(entries.size())) return -1;
+        const int id = entries[selected].id;
+        return run->CanRemovePlantBuff(id) ? id : -1;
+    }
+
 
     static Sexy::Rect CreatorRect(int index) { return Sexy::Rect(index == 0 ? 40 : 390, 468, 330, 68); }
     static const char* CreatorUrl(int action) {
@@ -107,6 +120,10 @@ public:
     }
     int Hit(int x, int y, const RunState* run, bool hasBoard, bool online, bool buffsOnly = false, bool teamAvailable = false) const {
         if (CloseRect().Contains(x, y)) return 100;
+        if (buffsOnly && SelectedRemoval(run) >= 0) {
+            if (RemoveButton().Contains(x, y)) return confirmRemoveId == SelectedRemoval(run) ? 561 : 560;
+            if (confirmRemoveId >= 0 && CancelRemove().Contains(x, y)) return 562;
+        }
         if(buffsOnly&&teamAvailable&&TabRect(4,true,true).Contains(x,y))return 550;
         for (int index = buffsOnly ? 1 : 0; index < 4; ++index)
             if ((index == 0 || run) && TabRect(index, buffsOnly, teamAvailable).Contains(x, y)) return 200 + index;
@@ -129,6 +146,10 @@ public:
         return -1;
     }
     void Act(int action, const RunState* run) {
+        if ((action >= 200 && action < 204) || (action >= 300 && action < 306) || action == 400 || action == 401) {
+            confirmRemoveId = -1;
+            removalSaveFailed = false;
+        }
         if (action >= 200 && action < 204) { tab = action - 200; page = selected = detailPage = 0; }
         if (action >= 300 && action < 306) { selected = page * 6 + action - 300; detailPage = 0; }
         if (action == 400 || action == 401) Flip(action == 400 ? -1 : 1, run);
@@ -213,7 +234,21 @@ public:
         SeatUi::Button(graphics, DetailArrow(true), ">", detailPage + 1 < DetailCount(run), down == 403);
         SeatUi::Text(graphics, ModText::Tr("详情 ", "Detail ") + std::to_string(detailPage + 1) + "/" + std::to_string(DetailCount(run)),
             392, 495, 266, 20, bodyColor, true);
-        SeatUi::Text(graphics, ModText::Tr("借入仅本关有效；生效层数按实际规则，不相加。", "Loans last this level; active stacks follow the rules, not addition."),
-            24, 535, 712, 17, bodyColor);
+        if (buffsOnly && run && (tab == 1 || tab == 2)) {
+            const int remove = SelectedRemoval(run);
+            const bool confirming = remove >= 0 && confirmRemoveId == remove;
+            const auto hint = run->mPlantBuffRemovalUsed ? ModText::Tr("本局撤销次数已用", "Removal used this run") :
+                removalSaveFailed ? ModText::Tr("保存失败，请重试", "Could not save. Try again.") :
+                confirming ? ModText::Tr("确认移除所选词条及其全部层数？", "Remove every stack of the selected buff?") :
+                ModText::Tr("本局可撤销一个自有词条", "Remove one owned buff this run");
+            SeatUi::Text(graphics, hint, 24, 539, 396, 17, confirming ? titleColor : bodyColor);
+            if (confirming) SeatUi::Button(graphics, CancelRemove(), ModText::Tr("取消", "Cancel"), true, down == 562);
+            if (remove >= 0) SeatUi::Button(graphics, RemoveButton(), confirming ?
+                ModText::Tr("确认撤销", "Confirm removal") : ModText::Tr("撤销所选增益", "Remove selected"), true,
+                down == 560 || down == 561);
+        } else {
+            SeatUi::Text(graphics, ModText::Tr("借入仅本关有效；生效层数按实际规则，不相加。", "Loans last this level; active stacks follow the rules, not addition."),
+                24, 535, 712, 17, bodyColor);
+        }
     }
 };

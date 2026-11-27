@@ -35,7 +35,12 @@ inline bool Decode(const uint8_t*bytes,int count,Message&out) {
         auto&p=m.member;p.player=m.sender;p.level=m.level;p.attempt=m.attempt;p.plants=r.Get(8);p.battle=uint8_t(r.Get(1));
         auto ready=r.Get(1),allow=r.Get(1),rewards=r.Get(1);p.rows=uint8_t(r.Get(1));p.title=uint8_t(r.Get(1));auto card=r.Get(1);p.hasSupportCard=card!=0;if(card>1||(p.plants&~TeamProgression::PLANTS)||p.battle>TeamProgression::FAILED||ready>1||allow>1||rewards>1||p.rows<1||p.rows>6||p.title>7)return false;
         p.ready=ready!=0;p.allow=allow!=0;p.rewardsDone=rewards!=0;
-    } else if(m.op==SHARED){if(!TeamProgression::ReadShared(r,m.shared)||m.shared.run!=m.run)return false;
+    } else if(m.op==SHARED){
+        // Header, shared context, relief, ballot and the trailing zombie votes.
+        constexpr int fixedBytes = 36 + 32 + 12 + 48 + 12 + 48 + 6 + RunSpeciesRules::COUNT + 3;
+        const int savedBuffs = count - fixedBytes;
+        if (savedBuffs != TeamProgression::PRE_COUNTEROFFENSIVE_BUFFS && savedBuffs != TeamProgression::BUFFS) return false;
+        if(!TeamProgression::ReadShared(r,m.shared,false,savedBuffs)||m.shared.run!=m.run)return false;
         for(auto&n:m.zombieStacks)n=uint8_t(r.Get(1));m.zombieVoted=uint16_t(r.Get(2));m.zombieRounds=uint8_t(r.Get(1));if(m.zombieRounds>2)return false;}
     else if(m.op==VOTE)m.choice=int8_t(r.Get(1));
     else if(!TeamProgression::ReadStrike(r,m.strike))return false;

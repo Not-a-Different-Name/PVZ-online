@@ -4,6 +4,7 @@
 #include "RunHistory.h"
 #include "../TeamPlay.h"
 #include "RunBuffs.h"
+#include "RunImitation.h"
 #include "RunCheckpointIO.h"
 #include "EndlessLawn.h"
 #include "../System/PlayerInfo.h"
@@ -70,7 +71,7 @@ static const unsigned int RUN_CHECKPOINT_MAGIC = 0x314E5552;	// 'RUN1'
 // v19: independent slots, endless rule bits, lineup mask, hashed lawn/retry snapshots,
 // snapshot phase and completed zombie ballot rounds. Older saves retain endless options 0.
 
-static const unsigned short RUN_CHECKPOINT_VERSION = 29; // Stores an unresolved intermission difficulty choice.
+static const unsigned short RUN_CHECKPOINT_VERSION = 30; // Records the one-use plant buff removal.
 
 static std::vector<unsigned char>& AppendU16(std::vector<unsigned char>& theData, unsigned int theValue)
 {
@@ -145,7 +146,7 @@ RunState::RunState()
 }
 
 // 无尽档「开局全植物」口径（2026-10-11 用户令，见 BeginStartPicks/StartNew）：把 0..47
-// 常规植物补齐进卡池——模仿者不给（与词条候选同口径，它要先指定模仿对象）。StartNew 用它
+// 常规植物补齐进卡池——模仿者不给（模仿者从植物奖励获取）。StartNew 用它
 // 给新局一次铺满；Load 用它把「两株起家」年代存下的旧无尽档在读档时一次补齐（同一个
 // 无尽口径，不追溯非无尽档）。
 static void FillPoolWithAllPlants(std::vector<SeedType>& thePool)
@@ -176,6 +177,7 @@ void RunState::StartNew(int theRunSeed, int theRunMode, int theRunDiff, int theR
 	mMode = theRunMode;
 	mDiff = theRunDiff;
     mNextDifficultyPending = false;
+    mPlantBuffRemovalUsed = false;
 	// 无尽档锁定的场景（0..4）：入口链/线传/读档三处都过了闸，这里再夹一次兜底——
 	// 坏场景会让 GetLevel 取出越界引擎关号。
 	mEndlessScene = (theEndlessScene >= 0 && theEndlessScene < RUN_SCENE_COUNT) ? theEndlessScene : 0;
@@ -205,9 +207,7 @@ void RunState::StartNew(int theRunSeed, int theRunMode, int theRunDiff, int theR
 	mPool.clear();
 	if (theRunMode == RUN_MODE_ENDLESS)
 	{
-		// 无尽档开局就全植物（2026-10-11 用户令「开局全植物」）：0..47 常规植物一次给满。
-		// 卡池 48 > 10 格，往后每关都过原版选卡界面挑 10 株上场；CanOfferPlantPick 恒假，
-		// 植物三选一屏自然不再发。
+		// 无尽开局给齐常规植物，可在植物奖励中解锁模仿者。
 		FillPoolWithAllPlants(mPool);
 	}
 	else
@@ -245,7 +245,7 @@ void RunState::StartNew(int theRunSeed, int theRunMode, int theRunDiff, int theR
 // 「开局全植物，第一关前选四buff，之后每关选2」）：开局增益同样 2+2；植物屏因卡池开局
 // 即满（StartNew 给全 48 株）自动归零，这一档开局的四次选卡全是增益。
 // 每过一关的奖励屏见 BeginLevelEndPicks。屏的先后由 IsPlantPick 决定：先植物屏、再增益屏。
-// 卡池拿满 48 株后植物屏没得抽——那之后只发增益屏。
+// 卡池拿满后植物屏没得抽——那之后只发增益屏。
 void RunState::BeginStartPicks()
 {
 	// 新一批屏从"还没抽"开始（抽干作废过之后又会发新屏，别被上一轮的抽好标志挡住重抽）。
@@ -256,7 +256,7 @@ void RunState::BeginStartPicks()
 	mPickSeenPlantCount = 0;
 	mPickCooldownPlantCount = 0;
 	int aExtra = (mMode == RUN_MODE_QUICK || mMode == RUN_MODE_ENDLESS) ? 2 : 0;
-	mPendingPlantPicks = CanOfferPlantPick() ? 4 + aExtra : 0;
+	mPendingPlantPicks = CanOfferPlantPick() ? (IsEndless() ? 1 : 4 + aExtra) : 0;
 	// 增益倍选（2026-10-13 用户令）：发放的 buff 屏数按倍率翻倍（只乘 buff 屏，植物屏不动）。
 	mPendingBuffPicks = (2 + aExtra) * BuffMultValueFor(mBuffMult);
 	TodLog("[run] start picks: %d plant(s) + %d buff(s) (mode %d, buff mult x%d)", mPendingPlantPicks, mPendingBuffPicks, mMode, BuffMultValueFor(mBuffMult));
@@ -278,10 +278,10 @@ void RunState::BeginLevelEndPicks()
 
 	// 每关后的植物奖励数（2026-10-09 定案）：完整 2 株/关不变、普通 6→3、快速 10→4——
 	// 大幅收紧让植物保持稀缺（一局拿不满 48 株），单株增益候选池不被一口气铺宽。
-	// 植物候选抽干时自动只发增益屏（见 CanOfferPlantPick）——无尽档开局池就满，这笔恒不发。
+	// 植物候选抽干时自动只发增益屏（见 CanOfferPlantPick）。
 	static const int aPlants[] = { 2, 3, 4 };
 	int aPerLevel = (mMode >= RUN_MODE_FULL && mMode <= RUN_MODE_QUICK) ? aPlants[mMode] : 2;
-	mPendingPlantPicks = CanOfferPlantPick() ? aPerLevel : 0;
+	mPendingPlantPicks = CanOfferPlantPick() ? (IsEndless() ? 1 : aPerLevel) : 0;
 	// 增益每关收尾的发屏数（2026-10-08 玩家反馈批定案，2026-10-12 用户令收紧完整档）：普通档
 	// （10 关）每关固定 3；快速档（5 关）逐关 3、4、5、5（= min(关序号 + 2, 5)——它的收尾点
 	// 恰好 4 个：最后一关打完直接亮奖杯屏，调用点自己挡掉末点的屏）；完整档（25 关）改
@@ -315,15 +315,16 @@ void RunState::BeginLevelEndPicks()
 	TodLog("[run] level end picks: %d plant(s) + %d buff(s) (level %d, mode %d, buff mult x%d)", mPendingPlantPicks, mPendingBuffPicks, mLevelIndex, mMode, BuffMultValueFor(mBuffMult));
 }
 
+bool RunState::CanOfferImitater() const
+{
+    return mPool.size() > RUN_SEED_SLOTS && !HasPlant(SEED_IMITATER);
+}
+
 bool RunState::CanOfferPlantPick() const
 {
-	// 候选口径与 RollChoices 的植物屏一致：0..47 常规植物、排除模仿者。
-	for (int i = 0; i < NUM_SEEDS_IN_CHOOSER; i++)
-	{
-		if (i == (int)SeedType::SEED_IMITATER) continue;
-		if (!HasPlant((SeedType)i)) return true;
-	}
-	return false;
+    for (int i = 0; i < SEED_IMITATER; ++i)
+        if (!HasPlant(static_cast<SeedType>(i))) return true;
+    return CanOfferImitater();
 }
 
 // @pvz-online: §8.6.1 矛盾对跨屏互斥（2026-10-10 用户拍板：从「同屏去重」扩为「持有即
@@ -337,6 +338,10 @@ bool RunState::CanOfferPlantPick() const
 static bool RunChoiceBlockedByCounterpart(const RunState* theRun, int theId)
 {
     const int base = RUN_BUFF_COUNT + RUN_PLANT_UPGRADE_COUNT;
+    if (theId == base + RUN_BUFF2_IMITATER_FREE)
+        return theRun->GetBuffCount(base + RUN_BUFF2_IMITATER_COLUMN) > 0;
+    if (theId == base + RUN_BUFF2_IMITATER_COLUMN)
+        return theRun->GetBuffCount(base + RUN_BUFF2_IMITATER_FREE) > 0;
     const int homingStar = RUN_BUFF_COUNT + RUN_UPGRADE_STARFRUIT;
     const int piercingStar = base + RUN_BUFF2_STAR_PIERCE;
     if (theId == homingStar) return theRun->GetBuffCount(piercingStar) > 0;
@@ -388,8 +393,7 @@ void RunState::RollChoices(bool theReroll, int lockedChoice)
 
 	if (IsPlantPick())
 	{
-		// 候选 = 全部 48 种常规植物（SEED_PEASHOOTER..SEED_COBCANNON）里、卡池还没有的。
-		// 模仿者（SEED_IMITATER）不进候选：它要先指定模仿对象，那道选择在选卡界面里才有。
+		// 模仿者只在个人卡池达到选卡门槛后加入候选。
 		bool aOwned[NUM_SEEDS_IN_CHOOSER];
 		memset(aOwned, 0, sizeof(aOwned));
 		for (size_t i = 0; i < mPool.size(); i++)
@@ -403,7 +407,7 @@ void RunState::RollChoices(bool theReroll, int lockedChoice)
 		int aTotalW = 0;
 		for (int i = 0; i < NUM_SEEDS_IN_CHOOSER; i++)
 		{
-			if (i != (int)SeedType::SEED_IMITATER && !aOwned[i] && i != lockedPlant)
+			if ((i != SEED_IMITATER || CanOfferImitater()) && !aOwned[i] && i != lockedPlant)
 			{
 				aCandidates[aCount] = (SeedType)i;
 				// 花盆/荷叶出率 ×5（2026-10-14 用户令）：权重 5 对其余 1——同一池里这两株的
@@ -544,7 +548,12 @@ void RunState::RollChoices(bool theReroll, int lockedChoice)
             const uint64_t mask = GetRunChoicePlantMask(aId);
             bool owned = i == RUN_BUFF2_ALL_BOWLING || i == RUN_BUFF2_STACK_FOUR;
             for (SeedType plant : mPool)
+            {
+                if (plant == SEED_TANGLEKELP && (i == RUN_BUFF2_SPIKE_REACH || i == RUN_BUFF2_SPIKE_DIGGER) &&
+                    GetBuffCount(RUN_BUFF_COUNT + RUN_PLANT_UPGRADE_COUNT + RUN_BUFF2_KELP_SPIKES) == 0)
+                    continue;
                 if (plant >= 0 && plant < 64 && (mask & (uint64_t(1) << plant))) { owned = true; break; }
+            }
             if (!owned) continue;
 			int aCap = GetRunChoiceMaxStacks(aId);
 			if (aCap > 0 && GetBuffCount(aId) >= aCap) continue;
@@ -707,7 +716,8 @@ void RunState::TakePlantChoice(int theIndex)
 	if (theIndex < 0 || theIndex >= RUN_CHOICES || mPendingPlantPicks <= 0) return;
 
 	SeedType aSeed = mPlantChoices[theIndex];
-	if (aSeed != SeedType::SEED_NONE && mPool.size() < (size_t)RUN_POOL_MAX)
+	if (aSeed != SeedType::SEED_NONE && (aSeed != SEED_IMITATER || CanOfferImitater()) &&
+		mPool.size() < (size_t)RUN_POOL_MAX)
 	{
 		mPool.push_back(aSeed);
 		TodTrace("run: plant %d joins the pool (%d seeds)", (int)aSeed, (int)mPool.size());
@@ -960,8 +970,45 @@ int RunState::SpeedGrowthPermilleFor(int theSpeedTier, int theSceneIndex)
 // 护心/再生层 0 返回 0 = "不生效"，消费点直接 `if (aCap > 0)` 判断。
 int RunState::ZombieBuffSpeedPermille() const
 {
-	int aPermille = 1000 + 300 * ZombieBuffCount(ZOMBIE_BUFF_SWIFT);
-	return (aPermille > 4000) ? 4000 : aPermille;	// 封顶 ×4（层 10 起）
+    if (!ZombieBuffCount(ZOMBIE_BUFF_SWIFT)) return 1000;
+    return IsBossFinale() ? 1500 : 1000 + 100 * std::clamp(GetSceneIndex(), 0, 4);
+}
+
+int RunState::TeamPlantDamagePermille() const
+{
+    if (!mTeam.shared.stacks[TeamProgression::COUNTEROFFENSIVE]) return 1000;
+    int kinds = 0;
+    for (const auto stacks : mZombieBuffStacks)
+        if (stacks > 0) ++kinds;
+    return 1000 + 150 * kinds;
+}
+
+int RunState::BoostTeamPlantDamage(int damage) const
+{
+    const auto scaled = (static_cast<int64_t>(damage) * TeamPlantDamagePermille() + 500) / 1000;
+    return damage > 0 ? static_cast<int>(std::min<int64_t>(scaled, INT32_MAX)) : damage;
+}
+
+bool RunState::CanRemovePlantBuff(int id) const
+{
+    return !mPlantBuffRemovalUsed && id >= 0 &&
+        id < RUN_BUFF_COUNT + RUN_PLANT_UPGRADE_COUNT + RUN_PLANT_BUFF2_COUNT &&
+        GetBuffCount(id) > 0;
+}
+
+bool RunState::RemovePlantBuff(int id, int profileId)
+{
+    if (ObserverIsolation::Active() || !CanRemovePlantBuff(id)) return false;
+    const auto found = std::find_if(mBuffs.begin(), mBuffs.end(), [id](const BuffStack& buff) { return buff.mId == id; });
+    if (found == mBuffs.end()) return false;
+    const auto position = found - mBuffs.begin();
+    const auto previous = *found;
+    mBuffs.erase(found);
+    mPlantBuffRemovalUsed = true;
+    if (Save(profileId)) return true;
+    mBuffs.insert(mBuffs.begin() + position, previous);
+    mPlantBuffRemovalUsed = false;
+    return false;
 }
 
 int RunState::ZombieBuffHealthPermille() const
@@ -1040,7 +1087,7 @@ struct ZombieBuffText
 }
 
 static const ZombieBuffText kZombieBuffTexts[RunState::RUN_ZOMBIE_BUFF_COUNT] = {
-	{ "Swift", "迅捷", "僵尸移动速度 +30%/层（至多 ×4）", "Zombie walk speed +30% per stack (up to x4)" },
+	{ "Swift", "迅捷", "场景二至五分别增加移速 10%／20%／30%／40%，僵王终章 +50%。限一层。", "Zombie speed +10/20/30/40% in scenes 2-5, +50% in the Zomboss finale. One stack." },
 	{ "Iron", "铁壁", "僵尸生命值 ×1.5/层（至多 ×100）", "Zombie health x1.5 per stack (up to x100)" },
 	{ "Heartguard", "护心", "首次受到的大额伤害封顶 200；只挡一次（最高1层）", "First big hit capped at 200; blocks once (max 1 stack)" },
 	{ "Ravenous", "狂食", "每口啃咬伤害 ×2/层（至多 ×32）", "Bite damage x2 per stack (up to x32)" },
@@ -1266,7 +1313,7 @@ std::vector<unsigned char> RunState::EncodeCheckpoint() const
 {
 	std::vector<unsigned char> aData;
 	AppendI32(aData, (int)RUN_CHECKPOINT_MAGIC);
-    const auto version = mNextDifficultyPending ? RUN_CHECKPOINT_VERSION : (mFinaleFailures ? 28 : 27);
+    const auto version = mPlantBuffRemovalUsed ? RUN_CHECKPOINT_VERSION : (mNextDifficultyPending ? 29 : (mFinaleFailures ? 28 : 27));
 	AppendU16(aData, version);
 	AppendU16(aData, (unsigned int)((mMode & 0xFF) | ((mDiff & 0xFF) << 8)));	// 低字节 = 时长档，高字节 = 出怪难度档
 	AppendI32(aData, mRunSeed);
@@ -1346,7 +1393,8 @@ std::vector<unsigned char> RunState::EncodeCheckpoint() const
     AppendI32(aData,static_cast<int>(team.size()));aData.insert(aData.end(),team.begin(),team.end());
     AppendI32(aData,static_cast<int>(EndlessRules::Hash(team.data(),team.size())));
     if (version >= 28) AppendU16(aData, static_cast<unsigned int>(mFinaleFailures));
-    if (version >= 29) AppendU16(aData, 1);
+    if (version >= 29) AppendU16(aData, mNextDifficultyPending ? 1 : 0);
+    if (version >= 30) AppendU16(aData, mPlantBuffRemovalUsed ? 1 : 0);
     return aData;
 }
 
@@ -1700,6 +1748,9 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
     unsigned int nextDifficultyPending = 0;
     if (aVersion >= 29 && (!aReader.ReadU16(nextDifficultyPending) || nextDifficultyPending > 1))
         return !theBackup && Load(theProfileId, theMode, theScene, true, theTeam, theSuffix);
+    unsigned int plantBuffRemovalUsed = 0;
+    if (aVersion >= 30 && (!aReader.ReadU16(plantBuffRemovalUsed) || plantBuffRemovalUsed > 1))
+        return !theBackup && Load(theProfileId, theMode, theScene, true, theTeam, theSuffix);
     if(theTeam && (mAdmission.run!=theTeam || (mAdmission.phase==Admission::NONE && aMode!=RUN_MODE_ENDLESS)))return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
     if(theMode==RUN_MODE_ENDLESS ? (aMode!=RUN_MODE_ENDLESS || (int)aEndlessScene!=theScene) : aMode==RUN_MODE_ENDLESS)return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
 
@@ -1707,6 +1758,7 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
 	mRunSeed = aRunSeed;
 	mMode = aMode;
 	mDiff = aDiff;
+    mPlantBuffRemovalUsed = plantBuffRemovalUsed != 0;
     mNextDifficultyPending = nextDifficultyPending != 0 && aLevelIndex > 0 &&
         aLevelIndex < LevelCountWithBoss(aMode, aBossFlag);
 	mEndlessScene = (int)aEndlessScene;
@@ -1789,12 +1841,20 @@ int RunState::GetEffectiveBuffCount(int id) const
     if(TeamAttackContext::snapshot && TeamAttackContext::snapshotOwner==this)return TeamAttackContext::SnapshotCount(id);
     int value=GetBuffCount(id);
     int base=RUN_BUFF_COUNT+RUN_PLANT_UPGRADE_COUNT;
-    if(id==RUN_BUFF_COUNT+RUN_UPGRADE_SNOWPEA && GetBuffCount(base+RUN_BUFF2_FROSTPIERCE)>0)return value;
-    if(id==base+RUN_BUFF2_FROSTPIERCE && GetBuffCount(RUN_BUFF_COUNT+RUN_UPGRADE_SNOWPEA)>0)return value;
-    if(id==RUN_BUFF_COUNT+RUN_UPGRADE_KERNELPULT && (GetBuffCount(base+RUN_BUFF2_BUTTERFEAST)>0 || GetBuffCount(base+RUN_BUFF2_BUTTER_SPLASH)>0 || GetBuffCount(base+RUN_BUFF2_BUTTER_HEAVY)>0))return value;
-    if((id==base+RUN_BUFF2_BUTTERFEAST || id==base+RUN_BUFF2_BUTTER_SPLASH || id==base+RUN_BUFF2_BUTTER_HEAVY) && GetBuffCount(RUN_BUFF_COUNT+RUN_UPGRADE_KERNELPULT)>0)return value;
-    if((id==RUN_BUFF_COUNT+RUN_UPGRADE_WALLNUT || id==base+RUN_BUFF2_THORNS) && GetBuffCount(base+RUN_BUFF2_NUT_BOWLING)>0)return value;
-    if(id==base+RUN_BUFF2_NUT_BOWLING && (GetBuffCount(RUN_BUFF_COUNT+RUN_UPGRADE_WALLNUT)>0 || GetBuffCount(base+RUN_BUFF2_THORNS)>0))return value;
+    const bool copy = RunImitation::form && RunImitation::owner == this &&
+        id >= RUN_BUFF_COUNT && GetRunChoicePlant(id) == RunImitation::seed && GetBuffCount(base + RUN_BUFF2_IMITATER_ALL) > 0;
+    if (copy)
+    {
+        if (!RunImitation::Supports(id)) return 0;
+        const bool active = id < base ? RunPlantUpgradeInPool(RunImitation::seed) : RunPlantBuff2InPool(id - base);
+        if (active) value = std::max(value, 1);
+    }
+    if (!copy && id==RUN_BUFF_COUNT+RUN_UPGRADE_SNOWPEA && GetBuffCount(base+RUN_BUFF2_FROSTPIERCE)>0)return value;
+    if(!copy && id==base+RUN_BUFF2_FROSTPIERCE && GetBuffCount(RUN_BUFF_COUNT+RUN_UPGRADE_SNOWPEA)>0)return value;
+    if(!copy && id==RUN_BUFF_COUNT+RUN_UPGRADE_KERNELPULT && (GetBuffCount(base+RUN_BUFF2_BUTTERFEAST)>0 || GetBuffCount(base+RUN_BUFF2_BUTTER_SPLASH)>0 || GetBuffCount(base+RUN_BUFF2_BUTTER_HEAVY)>0))return value;
+    if(!copy && (id==base+RUN_BUFF2_BUTTERFEAST || id==base+RUN_BUFF2_BUTTER_SPLASH || id==base+RUN_BUFF2_BUTTER_HEAVY) && GetBuffCount(RUN_BUFF_COUNT+RUN_UPGRADE_KERNELPULT)>0)return value;
+    if(!copy && (id==RUN_BUFF_COUNT+RUN_UPGRADE_WALLNUT || id==base+RUN_BUFF2_THORNS) && GetBuffCount(base+RUN_BUFF2_NUT_BOWLING)>0)return value;
+    if(!copy && id==base+RUN_BUFF2_NUT_BOWLING && (GetBuffCount(RUN_BUFF_COUNT+RUN_UPGRADE_WALLNUT)>0 || GetBuffCount(base+RUN_BUFF2_THORNS)>0))return value;
 
     if(mLoanLevel==mLevelIndex && mLoanPlant>=0 && id>=RUN_BUFF_COUNT && GetRunChoicePlant(id)==(SeedType)mLoanPlant)
         for(const auto& b:mLoanBuffs)if(b.mId==id)value=std::max(value,(int)b.mCount);
@@ -1802,6 +1862,7 @@ int RunState::GetEffectiveBuffCount(int id) const
 }
 bool RunState::HasUsablePlant(SeedType plant) const
 {
+    if (plant == SEED_IMITATER) return HasPlant(plant);
     return (IsBossFinale() && plant == SEED_FLOWERPOT) || HasPlant(plant) || (!IsEndless()&&mTeam.shared.Has((int)plant)) || (mLoanLevel==mLevelIndex && mLoanPlant==(int)plant);
 }
 std::vector<SeedType> RunState::GetUsablePool() const

@@ -489,6 +489,10 @@ func (r *Room) matchStartValid(p []byte) bool {
 	if len(p) != eliteWavesStartBytes || p[11] != 1 {
 		return false
 	}
-	want := []byte{r.matchMode, 1, 1, 1, 0, 0, 2, 0, 0, 1, 0, 1}
+	bossFlags := byte(2)
+	if r.sharedBuild >= finaleQuintileBuild {
+		bossFlags |= finaleBossFlag
+	}
+	want := []byte{r.matchMode, 1, 1, 1, 0, 0, bossFlags, 0, 0, 1, 0, 1}
 	return string(p[18:30]) == string(want)
 }

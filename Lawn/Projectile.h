@@ -36,6 +36,7 @@ public:
     float                   mAccZ;                  //+0x48
     float                   mShadowY;               //+0x4C
     bool                    mDead;                  //+0x50
+    unsigned char mRunImitationTorch = 0;
     int                     mAnimTicksPerFrame;     //+0x54
     ProjectileMotion        mMotionType;            //+0x58
     ProjectileType          mProjectileType;        //+0x5C
@@ -65,6 +66,7 @@ public:
     bool                    mRunCactusSource;
     // @pvz-online: Puff-shroom shares this projectile type; only Scaredy-shroom earns percent damage.
     bool                    mRunScaredySource;
+    unsigned char mRunImitationForm = 0;
     int                     mRunCrystalDamage;
     // @pvz-online: source isolation, bounded hunter/wave state and delayed cob launch.
     SeedType                mRunSourceSeed;

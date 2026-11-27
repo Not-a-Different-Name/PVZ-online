@@ -22,10 +22,10 @@ inline bool LoadTrailer(Board* board,const unsigned char* data,size_t size) {
             auto index=WaveHealthSave::ReadLE(data+pos+16,4),part=WaveHealthSave::ReadLE(data+pos+20,4);
             if(wave==UINT32_MAX)return index==0 && part==0;
             if(wave>=MAX_ZOMBIE_WAVES || wave!=static_cast<unsigned>(board->mCurrentWave) ||
-                index>MAX_ZOMBIES_IN_WAVE || part>=MAX_ZOMBIE_FOLLOWERS)return false;
-            if(part && (index>=MAX_ZOMBIES_IN_WAVE ||
+                index>MAX_ZOMBIES_IN_WAVE || (part!=UINT32_MAX && part>=MAX_ZOMBIE_FOLLOWERS))return false;
+            if(part && part!=UINT32_MAX && (index>=MAX_ZOMBIES_IN_WAVE ||
                 board->mZombiesInWave[wave][index]!=ZombieType::ZOMBIE_BOBSLED))return false;
-            board->mWaveSpawnRetry={static_cast<int32_t>(wave),static_cast<int32_t>(index),static_cast<int32_t>(part)};
+            board->mWaveSpawnRetry={static_cast<int32_t>(wave),static_cast<int32_t>(index),part == UINT32_MAX ? WaveSpawnRetryState::BASIC_BOSS_WAVE : static_cast<int32_t>(part)};
             return true;
         }
         if(pos==0)break;

@@ -1,3 +1,4 @@
+#include "Run/RunImitation.h"
 #include "Run/RunStacking.h"
 #include "Lawn/Online/NetSession.h"
 #include "Run/RunPlantTraits.h"
@@ -186,6 +187,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
     // @pvz-online: 僵尸强化「护心」改版（MOD_BUILD 47）——首伤挡一次，逐实例新鲜起算。
     mHeartguardUsed = false;
     mMindControlled = false;
+    mRunImitationForm = 0;
     mBlowingAway = false;
     mHasHead = true;
     mHasArm = true;
@@ -383,7 +385,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         mZombieRect = Rect(50, 0, 57, 115);
         ReanimShowPrefix("anim_hair", RENDER_GROUP_HIDDEN);
         mHelmType = HelmType::HELMTYPE_FOOTBALL;
-        mHelmHealth = 1400;
+        mHelmHealth = FOOTBALL_HELM_HEALTH;
         mAnimTicksPerFrame = 6;
         mVariant = false;
         break;
@@ -490,7 +492,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         if (mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR)
         {
             aBodyReanim->SetImageOverride("anim_head1", IMAGE_REANIM_ZOMBIE_GARGANTUAR_HEAD_REDEYE);
-            mBodyHealth = 6000;
+            mBodyHealth = REDEYE_BODY_HEALTH;
         }
 
         break;
@@ -1023,6 +1025,19 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
     // 刚在 switch 里逐类定好、LittleTrouble 之类的特判也走完，乘完紧接着被下面的 Max 收走。
     // 整数千分比乘除：联机两端逐位一致。漏怪传给队友的就是这里缩放后的当前血量，
     // 接端（Board::AddRelayedZombie）只覆写、不再缩放——不会双重缩放。
+    if (RunSpeciesRules::currentSpawnKind == RunSpeciesRules::SpawnKind::BASIC_RUN_BOSS)
+    {
+        mBossMode = RUN_BOSS_MARKER;
+        mBodyHealth = REDEYE_BODY_HEALTH;
+        mZombieRect = Rect(50, 0, 57, 115);
+        mHelmType = HelmType::HELMTYPE_FOOTBALL;
+        mHelmHealth = FOOTBALL_HELM_HEALTH;
+        auto* body = mApp->ReanimationGet(mBodyReanimID);
+        body->SetImageOverride("anim_bucket", IMAGE_REANIM_ZOMBIE_FOOTBALL_HELMET);
+        ReanimShowPrefix("anim_bucket", RENDER_GROUP_NORMAL);
+        ReanimShowPrefix("anim_hair", RENDER_GROUP_HIDDEN);
+    }
+
     if (mApp->IsRunMode() && IsOnBoard())
     {
         int aPermille = mApp->GetRunState()->GetDifficultyPermille();
@@ -1454,6 +1469,7 @@ void Zombie::PickRandomSpeed()
         }
     }
 
+    if (mBossMode == BASIC_BOSS_MINION_MARKER) mVelX *= 2.0f;
     UpdateAnimSpeed();
 }
 
@@ -2379,6 +2395,7 @@ void Zombie::UpdateZombieGargantuar()
                 Plant* aPlant = FindPlantTarget(ZombieAttackType::ATTACKTYPE_CHEW);
                 if (aPlant)
                 {
+                    RunImitation::Scope copy(mApp->GetRunState(), aPlant->mSeedType, aPlant->mRunImitationForm);
                     if (mBoard->IsRunBossZombie(this))
                     {
                         // @pvz-online: 关底巨型 boss 砸击破耐砸（MOD_BUILD 38，用户定案「真伤」口径）：
@@ -2388,6 +2405,7 @@ void Zombie::UpdateZombieGargantuar()
                     else if (aPlant->mSeedType == SeedType::SEED_SPIKEROCK)
                     {
                         DamageStats::Source aCounterDamageSource(mApp->mDamageStats, true);
+                        TeamAttackContext::SeedScope sourceSeed(SEED_SPIKEROCK);
                         TakeDamage(mApp->RunExtraBuffCount(RUN_BUFF2_GIANT_COUNTER) > 0 ? 1000 : 20,
                             mApp->RunExtraBuffCount(RUN_BUFF2_GIANT_COUNTER) > 0 ? (32U | RUN_FIXED_COUNTER_DAMAGE) : 32U);
                         aPlant->SpikeRockTakeDamage();
@@ -2600,11 +2618,12 @@ void Zombie::UpdateZombieImp()
         // Only descending Gargantuar-thrown imps can touch the umbrella canopy.
         // Grounded imps and friendly throws retain their original behaviour.
         if (!mMindControlled && mVelZ < 0.0f && mAltitude <= 80.0f &&
-            mApp->RunPlantUpgradeCount(SeedType::SEED_UMBRELLA) > 0)
+            (mApp->RunPlantUpgradeCount(SeedType::SEED_UMBRELLA) > 0 || mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_ALL) > 0))
         {
             int aCol = mBoard->PixelToGridX(mPosX + 57.0f, mPosY);
             Plant* aUmbrella = mBoard->FindUmbrellaPlant(aCol, mRow);
-            if (aUmbrella)
+            RunImitation::Scope copy(mApp->GetRunState(), SEED_UMBRELLA, aUmbrella ? aUmbrella->mRunImitationForm : 0);
+            if (aUmbrella && mApp->RunPlantUpgradeCount(SEED_UMBRELLA) > 0)
             {
                 aUmbrella->DoSpecial();
                 mApp->PlayFoley(FoleyType::FOLEY_UMBRELLA);
@@ -3055,7 +3074,9 @@ void Zombie::UpdateZombieDigger()
 {
     if (mZombiePhase == ZombiePhase::PHASE_DIGGER_TUNNELING)
     {
-        if (mPosX < 10.0f)
+        const bool pulledUp = mPosX >= 10.0f && IsOnBoard() && !mMindControlled && !mControlImmune &&
+            mApp->RunExtraBuffCount(RUN_BUFF2_SPIKE_DIGGER) > 0 && IsStandingOnSpikeweed();
+        if (mPosX < 10.0f || pulledUp)
         {
             mAltitude = -120.0f;
             mZombiePhase = ZombiePhase::PHASE_DIGGER_RISING;
@@ -3177,6 +3198,7 @@ ZombieID Zombie::SummonBackupDancer(int theRow, int thePosX)
 
     aZombie->SetAnimRate(0.0f);
     aZombie->mMindControlled = mMindControlled;
+    aZombie->mRunImitationForm = mRunImitationForm;
 
     int aParticleX = (int)aZombie->mPosX + 60;
     int aParticleY = (int)aZombie->mPosY + 110;
@@ -4455,7 +4477,7 @@ void Zombie::UpdateZombieWalking()
         float aExisting = IsMovingAtChilledSpeed() ? 0.5f : 1.0f;
         if (!IsMovingAtChilledSpeed())
         {
-            if (mFetidSlowCounter > 0) aExisting *= 1.0f - 0.2f * mApp->RunPlantBuff2Count(SeedType::SEED_FUMESHROOM);
+            if (mFetidSlowCounter > 0) aExisting *= 1.0f - 0.2f * std::max(1, mApp->RunPlantBuff2Count(SeedType::SEED_FUMESHROOM));
             if (mFrostArmorCounter > 0) aExisting *= 0.65f;
         }
         if (aExisting > 0.8f) aBarbedFactor = 0.8f / aExisting;
@@ -4483,7 +4505,7 @@ void Zombie::UpdateZombieWalking()
                 if (IsMovingAtChilledSpeed()) aSpeed *= CHILLED_SPEED_FACTOR;
                 else
                 {
-                    if (mFetidSlowCounter > 0) aSpeed *= 1.0f - 0.2f * mApp->RunPlantBuff2Count(SeedType::SEED_FUMESHROOM);
+                    if (mFetidSlowCounter > 0) aSpeed *= 1.0f - 0.2f * std::max(1, mApp->RunPlantBuff2Count(SeedType::SEED_FUMESHROOM));
                     if (mFrostArmorCounter > 0) aSpeed *= 0.65f;
                 }
             }
@@ -4592,8 +4614,8 @@ Plant* Zombie::IsStandingOnSpikeweed()
     {
         if (aPlant->mRow == mRow && aPlant->IsSpiky() && !aPlant->NotOnGround() && (!mOnHighGround || aPlant->IsOnHighGround()))
         {
-            Rect aPlantAttackRect = aPlant->GetPlantAttackRect(PlantWeapon::WEAPON_PRIMARY);
-            if (GetRectOverlap(aPlantAttackRect, aZombieRect) > 0)
+            if (!RunPlantTraits::RollingBowling(mApp, aPlant->mSeedType) &&
+                GetRectOverlap(aPlant->GetSpikeContactRect(), aZombieRect) > 0)
             {
                 return aPlant;
             }
@@ -5311,6 +5333,7 @@ void Zombie::AnimateChewSound()
     {
         if (aPlant->mSeedType == SeedType::SEED_HYPNOSHROOM && !aPlant->mIsAsleep)
         {
+            RunImitation::Scope copy(mApp->GetRunState(), SEED_HYPNOSHROOM, aPlant->mRunImitationForm);
             mApp->PlayFoley(FoleyType::FOLEY_FLOOP);
             aPlant->Die();
 
@@ -6971,7 +6994,7 @@ bool Zombie::CanTargetPlantType(Plant* thePlant, ZombieAttackType theAttackType,
         // 照旧停下砸；搭梯走 ATTACKTYPE_LADDER 是另一分支，不受影响。层数 0 零改动。
         if (mApp->IsRunMode()
             && mZombieType != ZombieType::ZOMBIE_GARGANTUAR && mZombieType != ZombieType::ZOMBIE_REDEYE_GARGANTUAR
-            && !(mZombieType == ZombieType::ZOMBIE_FOOTBALL && mBoard->IsRunBossZombie(this))
+            && !((mZombieType == ZombieType::ZOMBIE_FOOTBALL || mZombieType == ZombieType::ZOMBIE_NORMAL) && mBoard->IsRunBossZombie(this))
             && mApp->GetRunState()->ZombieBuffCount(RunState::ZOMBIE_BUFF_GHOSTWALK) > 0)
         {
             return false;
@@ -7256,7 +7279,7 @@ void Zombie::ApplyAnimRate(float theAnimRate)
         else
         {
             if (mFetidSlowCounter > 0)
-                aRate *= 1.0f - 0.2f * mApp->RunPlantBuff2Count(SeedType::SEED_FUMESHROOM);
+                aRate *= 1.0f - 0.2f * std::max(1, mApp->RunPlantBuff2Count(SeedType::SEED_FUMESHROOM));
             if (mFrostArmorCounter > 0)
                 aRate *= 0.65f;
         }
@@ -7635,6 +7658,8 @@ void Zombie::StartMindControlled()
     // 转化瞬间定格，后拿条不追溯。
     if (!mMindControlled)
     {
+        mRunImitationForm = RunImitation::seed == SEED_HYPNOSHROOM &&
+            RunImitation::owner == mApp->GetRunState() ? RunImitation::form : 0;
         float aMul = mApp->RunPlantBuff2Mul(SeedType::SEED_HYPNOSHROOM);
         if (aMul > 1.0f)
         {
@@ -7685,6 +7710,8 @@ void Zombie::StartMindControlled()
 //0x52FB40
 void Zombie::EatPlant(Plant* thePlant)
 {
+    RunImitation::Scope copy(mApp->GetRunState(), thePlant->mSeedType, thePlant->mRunImitationForm);
+    TeamAttackContext::SeedScope sourceSeed(thePlant->mSeedType);
     DamageStats::Source aDamageSource(mApp->mDamageStats, true);
     if (mZombiePhase == ZombiePhase::PHASE_DANCER_DANCING_IN)
     {
@@ -7762,7 +7789,7 @@ void Zombie::EatPlant(Plant* thePlant)
     // 约5.3秒啃穿）。上面的冰冻慢啃（节拍减半）照旧折半——所以减速能压它的啃食速度。
     // 巨人 boss 走砸击轴不受影响；普通橄榄球僵尸维持每口 4。
     int aBiteDamage = DAMAGE_PER_EAT;
-    if (mZombieType == ZombieType::ZOMBIE_FOOTBALL && mBoard->IsRunBossZombie(this))
+    if ((mZombieType == ZombieType::ZOMBIE_FOOTBALL || mZombieType == ZombieType::ZOMBIE_NORMAL) && mBoard->IsRunBossZombie(this))
     {
         aBiteDamage = 60;
     }
@@ -7882,6 +7909,7 @@ void Zombie::EatPlant(Plant* thePlant)
 //0x52FE10
 void Zombie::EatZombie(Zombie* theZombie)
 {
+    RunImitation::Scope copy(mApp->GetRunState(), SEED_HYPNOSHROOM, mMindControlled ? mRunImitationForm : 0);
     DamageStats::Source aDamageSource(mApp->mDamageStats, mMindControlled);
     // @pvz-online: 单株升级「Devotion」（魅惑菇老表 #12）：被魅惑僵尸咬到的僵尸也倒戈——
     // 1 层成型（上限 1）。EatZombie 只被魅惑僵尸的吃循环调到（FindZombieTarget 要求两边
@@ -8531,8 +8559,9 @@ void Zombie::DropHelm(unsigned int theDamageFlags)
     }
     else if (mHelmType == HelmType::HELMTYPE_FOOTBALL)
     {
-        GetTrackPosition("zombie_football_helmet", aPosX, aPosY);
-        ReanimShowPrefix("zombie_football_helmet", RENDER_GROUP_HIDDEN);
+        const char* helmetTrack = mZombieType == ZOMBIE_NORMAL ? "anim_bucket" : "zombie_football_helmet";
+        GetTrackPosition(helmetTrack, aPosX, aPosY);
+        ReanimShowPrefix(helmetTrack, RENDER_GROUP_HIDDEN);
         ReanimShowPrefix("anim_hair", RENDER_GROUP_NORMAL);
         aEffect = ParticleEffect::PARTICLE_ZOMBIE_HELMET;
     }
@@ -8618,12 +8647,12 @@ int Zombie::TakeHelmDamage(int theDamage, unsigned int theDamageFlags)
         else if (mHelmType == HelmType::HELMTYPE_FOOTBALL && aDamageIndexAfterDamage == 1)
         {
             TOD_ASSERT(aBodyReanim);
-            aBodyReanim->SetImageOverride("zombie_football_helmet", IMAGE_REANIM_ZOMBIE_FOOTBALL_HELMET2);
+            aBodyReanim->SetImageOverride(mZombieType == ZOMBIE_NORMAL ? "anim_bucket" : "zombie_football_helmet", IMAGE_REANIM_ZOMBIE_FOOTBALL_HELMET2);
         }
         else if (mHelmType == HelmType::HELMTYPE_FOOTBALL && aDamageIndexAfterDamage == 2)
         {
             TOD_ASSERT(aBodyReanim);
-            aBodyReanim->SetImageOverride("zombie_football_helmet", IMAGE_REANIM_ZOMBIE_FOOTBALL_HELMET3);
+            aBodyReanim->SetImageOverride(mZombieType == ZOMBIE_NORMAL ? "anim_bucket" : "zombie_football_helmet", IMAGE_REANIM_ZOMBIE_FOOTBALL_HELMET3);
         }
         else if (mHelmType == HelmType::HELMTYPE_WALLNUT && aDamageIndexAfterDamage == 1)
         {
@@ -8815,6 +8844,24 @@ void Zombie::TakeBodyDamageImpl(int theDamage, unsigned int theDamageFlags, bool
             ApplyBossSmokeParticles(true);
         }
 
+        // Apply both local damage and accepted shared-health snapshots at the same thresholds.
+        if (mBoard->IsRunBossFinale() && mBodyHealth > 0 && !CanFinishBossDeath() &&
+            (mZombiePhase == PHASE_BOSS_HEAD_IDLE_BEFORE_SPIT ||
+             mZombiePhase == PHASE_BOSS_HEAD_IDLE_AFTER_SPIT || mZombiePhase == PHASE_BOSS_HEAD_SPIT))
+        {
+            for (int fifths = 4; fifths >= 1; --fifths)
+            {
+                const int threshold = mBodyMaxHealth * fifths / 5;
+                if (aBodyHealthOrigin > threshold && mBodyHealth <= threshold)
+                {
+                    RemoveIceTrap();
+                    mZombiePhase = PHASE_BOSS_HEAD_LEAVE;
+                    PlayZombieReanim("anim_head_leave", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 12.0f);
+                    break;
+                }
+            }
+        }
+
         if (mBodyHealth <= 0)
         {
             mBodyHealth = 1;
@@ -8842,6 +8889,8 @@ void Zombie::TakeDamage(int theDamage, unsigned int theDamageFlags, int theFixed
     bool aFixedCounter = (theDamageFlags & RUN_FIXED_COUNTER_DAMAGE) != 0;
     theDamageFlags &= ~RUN_FIXED_COUNTER_DAMAGE;
     // @pvz-online: fixed counter damage must not grow with Precision or support auras.
+    if (!TeamAttackContext::exactBlast && TeamAttackContext::sourceSeed >= 0 && mApp->IsRunMode())
+        theDamage = mApp->GetRunState()->BoostTeamPlantDamage(theDamage);
     if (!aFixedCounter && !TeamAttackContext::exactBlast)
     {
         // @pvz-online: 批 18 全局「Precision 所有伤害 +15%」——僵尸受击的总入口，先放大再走
@@ -8853,7 +8902,7 @@ void Zombie::TakeDamage(int theDamage, unsigned int theDamageFlags, int theFixed
         // @pvz-online: 第二 buff「伤口加深」（地刺 #21，docs/06 §8.6）：被扎者——脚下格
         // 正踩着地刺的僵尸——受全伤害 ×(1+30%/层)（站上去才开始生效、离开即止，无需状态位；
         // 只认地刺本体格，南瓜/花盆不算）。词条未抽取时短路，高频入口零开销。
-        if (mApp->RunPlantBuff2Count(SeedType::SEED_SPIKEWEED) > 0)
+        if (mApp->RunPlantBuff2Count(SeedType::SEED_SPIKEWEED) > 0 || mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_ALL))
         {
             Rect aZombieRect = GetZombieRect();
             Plant* aUnderPlant = mBoard->GetTopPlantAt(
@@ -8862,18 +8911,22 @@ void Zombie::TakeDamage(int theDamage, unsigned int theDamageFlags, int theFixed
                 PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
             if (aUnderPlant != nullptr && aUnderPlant->mSeedType == SeedType::SEED_SPIKEWEED)
             {
+                RunImitation::Scope copy(mApp->GetRunState(), SEED_SPIKEWEED, aUnderPlant->mRunImitationForm);
                 theDamage = (int)(theDamage * (1.0f + 0.3f * mApp->RunPlantBuff2Count(SeedType::SEED_SPIKEWEED)) + 0.5f);
             }
         }
 
         // @pvz-online: one live lantern in the lane enables one aura, regardless of lantern count.
-        if (mApp->RunExtraBuffCount(RUN_BUFF2_LANE_LIGHT) > 0 && !mMindControlled)
+        if (!mMindControlled && (mApp->RunExtraBuffCount(RUN_BUFF2_LANE_LIGHT) > 0 ||
+            mApp->RunExtraBuffCount(RUN_BUFF2_IMITATER_ALL) > 0))
         {
             Plant* aLantern = nullptr;
             while (mBoard->IteratePlants(aLantern))
                 if (aLantern->mSeedType == SeedType::SEED_PLANTERN && aLantern->mRow == mRow &&
                     !aLantern->NotOnGround() && !aLantern->mIsAsleep)
                 {
+                    RunImitation::Scope copy(mApp->GetRunState(), SEED_PLANTERN, aLantern->mRunImitationForm);
+                    if (!mApp->RunExtraBuffCount(RUN_BUFF2_LANE_LIGHT)) continue;
                     theDamage = (int)std::min((long long)INT_MAX, (long long)theDamage * 125 / 100);
                     break;
                 }
@@ -9438,7 +9491,8 @@ void Zombie::HitIceTrap()
     if(auto*run=mApp->GetRunState()){
         auto&freezes=run->mTeam.aidFreezes;auto id=mBoard->mZombies.DataArrayGetID(this);
         auto it=std::find_if(freezes.begin(),freezes.end(),[&](const auto&f){return f.zombie==id;});
-        if(TeamAttackContext::snapshot&&TeamAttackContext::snapshotOwner==run){
+        if ((TeamAttackContext::snapshot && TeamAttackContext::snapshotOwner == run) ||
+            (RunImitation::owner == run && RunImitation::form && RunImitation::seed == SEED_ICESHROOM)) {
             bool armor=mApp->RunPlantBuff2Count(SEED_ICESHROOM)>0;
             if(it!=freezes.end())it->armor=armor;else if(freezes.size()<2048)freezes.push_back({id,armor});
         }else if(it!=freezes.end())freezes.erase(it);

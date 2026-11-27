@@ -167,10 +167,10 @@ void OnlineDialog::Resize(int x,int y,int width,int height)
     LawnDialog::Resize(x,y,width,height);
     using namespace OnlineRoomLayout;
     mPasteButton->Resize(Paste());mCopyCodeButton->Resize(CopyCode());mCopyInviteButton->Resize(CopyInvite());mShareButton->Resize(Share());
-    mLocalPageButton->Resize(LocalPage());mServerPageButton->Resize(ServerPage());mSoloButton->Resize(Solo());
+    mLocalPageButton->Resize(LocalPage(mPage));mServerPageButton->Resize(ServerPage(mPage));mSoloButton->Resize(Solo());
     mWatchButton->Resize(390,34,150,42);mDirectoryButton->Resize(40,480,260,46);mHistoryButton->Resize(552,34,168,42);mVisibilityButton->Resize(480,440,232,32);
     mHostButton->Resize(DirectHost());mJoinButton->Resize(DirectJoin());
-    mMatchButton->Resize(48,398,664,46);
+    mMatchButton->Resize(Match(mPage));
     mCreateRoomButton->Resize(Create());mJoinRoomButton->Resize(Join());
     mCloseButton->Resize(Close());mDisconnectButton->Resize(Disconnect());
     mSwapButton->Resize(Seats());mStartButton->Resize(Start());
@@ -281,6 +281,8 @@ void OnlineDialog::Update()
     mPasteButton->mVisible=local||server;mPasteButton->SetDisabled(allocating||mTransfer.Busy());mPasteButton->Resize(local?Rect(536,442,176,38):OnlineRoomLayout::Paste());
     for(auto* button:{mCopyCodeButton,mCopyInviteButton,mShareButton}){button->mVisible=anActive&&aSession->IsRelay()&&!aSession->GetRoomCode().empty();button->SetDisabled(mTransfer.Busy());}
     mLocalPageButton->mVisible=!anActive;mServerPageButton->mVisible=!anActive;
+    mLocalPageButton->Resize(OnlineRoomLayout::LocalPage(mPage));
+    mServerPageButton->Resize(OnlineRoomLayout::ServerPage(mPage));
     mSoloButton->mVisible=local||(anActive&&aSession->IsRelay()&&!aSession->IsPrivateRoom()&&!mApp->mBoard);
     mSoloButton->Resize(anActive?Rect(40,440,420,32):OnlineRoomLayout::Solo());
     mSoloButton->SetLabel(mConfirmSolo?ModText::Tr("确认退房并单人开始","Confirm: leave and play solo"):
@@ -289,8 +291,11 @@ void OnlineDialog::Update()
     mWatchButton->SetLabel(mRoomSelection.Label(aSession));
     mWatchButton->SetDisabled(!mRoomSelection.Enabled(aSession));
     const bool matchRoom=anActive&&aSession->mMatchMode>=0;
-    mMatchButton->mVisible=server||matchRoom;mMatchButton->SetDisabled((!server&&!matchRoom)||allocating);
-    mMatchButton->Resize(matchRoom?Rect(480,440,232,32):Rect(48,398,664,46));mMatchButton->SetLabel(matchRoom?ModText::Tr("匹配规则","Matching rules"):ModText::Tr("一键匹配","Find a team"));
+    const bool offerMatch=!anActive&&OnlineRoomLayout::OffersMatch(mPage);
+    mMatchButton->mVisible=offerMatch||matchRoom;
+    mMatchButton->SetDisabled((!offerMatch&&!matchRoom)||allocating);
+    mMatchButton->Resize(matchRoom?OnlineRoomLayout::MatchRules():OnlineRoomLayout::Match(mPage));
+    mMatchButton->SetLabel(matchRoom?ModText::Tr("匹配规则","Matching rules"):ModText::Tr("一键匹配","Find a team"));
     mDirectoryButton->mVisible=server;mDirectoryButton->SetDisabled(!server||allocating);
     mHistoryButton->SetLabel(anActive&&aSession->IsPrivateRoom()?ModText::Tr("复制邀请","Copy invite"):ModText::Tr("最近记录","Recent runs"));
     mVisibilityButton->mVisible=anActive&&aSession->IsRelay()&&!aSession->IsPrivateRoom()&&aSession->IsHostSeat()&&!aSession->mDirectoryStarted&&aSession->mMatchMode<0;
@@ -341,7 +346,8 @@ void OnlineDialog::Draw(Graphics* g)
     if(!mServerInputError.empty()&&!RoomPresentation::Active(session))SeatUi::Text(g,mServerInputError,48,465,664,15,Color(255,175,120));
     if((mAllocator.state==RelayNodes::Allocator::LOADING||mCreation.Active()||mJoinLookup.loading))SeatUi::Text(g,ModText::Tr("正在连接，请稍等…","Connecting. Please wait..."),48,465,664,15,Color(210,220,195));
     if(!RoomPresentation::Active(session)) {
-        for(auto* edit:{mIpEditWidget,mCodeEditWidget})if(edit->mVisible)DrawEditBox(g,edit);
+        for(auto* edit:{mIpEditWidget,mCodeEditWidget})
+            if(edit->mVisible)OnlineRoomLayout::DrawRoomField(g,Rect(edit->mX,edit->mY,edit->mWidth,edit->mHeight),edit->mHasFocus);
     }
 }
 void OnlineDialog::MouseDown(int x,int y,int clicks) {
@@ -359,7 +365,15 @@ void OnlineDialog::KeyDown(KeyCode key) {
 
 void OnlineDialog::ButtonDepress(int theId)
 {
-    if(theId==1224){if(mMatchButton->mVisible&&!mMatchButton->mDisabled)mApp->AddDialog(DIALOG_MATCHMAKING,new MatchmakingDialog(mApp));return;}
+    if(theId==1224) {
+        if(mMatchButton->mVisible&&!mMatchButton->mDisabled&&!mApp->GetDialog(DIALOG_MATCHMAKING)) {
+            auto* dialog=new MatchmakingDialog(mApp);
+            mApp->CenterDialog(dialog,dialog->mWidth,dialog->mHeight);
+            mApp->AddDialog(DIALOG_MATCHMAKING,dialog);
+            mWidgetManager->SetFocus(dialog);
+        }
+        return;
+    }
     if(theId==1223){
         auto* session=mApp->mOnlineSession;
         const auto seat=mRoomSelection.Selected(session);

@@ -103,7 +103,11 @@ func (s *Server) publishFlow(r *Room) {
 		if c := r.bySeat[seat]; c != nil && c.flow {
 			s.enqueue(c, encodeFrame(msgSrvFlow, p))
 			if r.sharedBuild != 0 && c.build >= finaleBuild {
-				s.enqueue(c, encodeFrame(0xF02C, []byte{1}))
+				capability := byte(1)
+				if c.build >= finaleQuintileBuild {
+					capability = 2
+				}
+				s.enqueue(c, encodeFrame(0xF02C, []byte{capability}))
 			}
 		}
 	}

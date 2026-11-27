@@ -7,7 +7,8 @@
 // Domain state is independent of Board/Zombie's legacy save layout.
 namespace TeamProgression {
 constexpr uint64_t PLANTS=(uint64_t(1)<<49)-1;
-enum Buff : uint8_t { ARSENAL=0, RELIEF=1, FIRE=2, SUPPLY=3, FORTRESS=4, READINESS=5, RELAY=6, RESCUE=7, REPAIR=8, BORROW=9, GROUP_SUN=10, ICE_AID=11, FIRE_AID=12, ARMOR_AID=13, BUFFS=14 };
+enum Buff : uint8_t { ARSENAL=0, RELIEF=1, FIRE=2, SUPPLY=3, FORTRESS=4, READINESS=5, RELAY=6, RESCUE=7, REPAIR=8, BORROW=9, GROUP_SUN=10, ICE_AID=11, FIRE_AID=12, ARMOR_AID=13, COUNTEROFFENSIVE=14, BUFFS=15 };
+constexpr int PRE_COUNTEROFFENSIVE_BUFFS = COUNTEROFFENSIVE;
 inline int MaxStacks(int id){return id==ARSENAL||id>=RESCUE?1:3;}
 inline int ReliefSun(int stacks){return 200*std::min(3,stacks);}
 inline int RelaySun(int stacks){return stacks?125+25*std::min(3,stacks):90;}
@@ -126,6 +127,7 @@ struct State {
     std::vector<Receipt> receipts;
     std::vector<unsigned char> lawn;
     uint64_t giftSun=0,supportCount=0,sharedUsed=0,speciesWon=0;
+    uint64_t supportSun=0,levelSupportSun=0;
     uint32_t endlessCleared=0;
     uint32_t coopSerial=0;
     int giftCooldown=0;
@@ -166,9 +168,9 @@ inline bool ReadStrike(Reader&r,Strike&s,bool extended=true) {
 }
 inline void WriteGift(Writer&w,const Gift&g){w.Put(g.peer,8);w.Put(g.id);w.Put(g.run);w.Put(g.level);w.Put(g.attempt);w.Put(g.request);w.Put(g.phase,1);w.Put(g.actual,1);w.Put(g.proactive,1);}
 inline bool ReadGift(Reader&r,Gift&g){g.peer=r.Get(8);g.id=r.Get();g.run=r.Get();g.level=r.Get();g.attempt=r.Get();g.request=r.Get();g.phase=uint8_t(r.Get(1));g.actual=uint8_t(r.Get(1));auto proactive=r.Get(1);g.proactive=proactive!=0;return r.ok&&proactive<=1&&g.Valid();}
-inline void WriteShared(Writer&w,const Shared&s) {
+inline void WriteShared(Writer&w,const Shared&s,int numBuffs=BUFFS) {
     w.Put(s.run,8);w.Put(s.authority,8);w.Put(s.plants,8);w.Put(s.term);w.Put(s.revision);
-    for(auto v:s.stacks)w.Put(v,1);w.Put(s.votedLevel);w.Put(s.reliefLevel);w.Put(s.reliefAttempt);
+    for(int i=0;i<numBuffs;++i)w.Put(s.stacks[i],1);w.Put(s.votedLevel);w.Put(s.reliefLevel);w.Put(s.reliefAttempt);
     for(auto p:s.reliefPlayers)w.Put(p,8);
     const auto&b=s.ballot;w.Put(b.level);w.Put(b.revision);w.Put(b.open,1);
     for(auto c:b.choices)w.Put(c,1);for(auto p:b.players)w.Put(p,8);for(auto v:b.votes)w.Put(uint8_t(v),1);
@@ -182,12 +184,16 @@ inline bool ReadShared(Reader&r,Shared&s,bool legacy=false,int savedBuffs=BUFFS)
     if(!r.ok||open>1||(s.plants&~PLANTS)||s.stacks[ARSENAL]>1||s.votedLevel < -1||s.votedLevel>=60000||
         s.reliefLevel < -1||s.reliefLevel>=60000||b.level < -1||b.level>=60000)return false;
     for(int i=0;i<BUFFS;++i){if(legacy)s.stacks[i]=uint8_t(std::min(int(s.stacks[i]),MaxStacks(i)));else if(s.stacks[i]>MaxStacks(i))return false;}
-    bool gap=false;for(size_t i=0;i<3;++i){if(b.choices[i]==255)gap=true;else if(gap||b.choices[i]>=BUFFS)return false;for(size_t j=0;j<i;++j)if(b.choices[i]<BUFFS&&b.choices[i]==b.choices[j])return false;}
+    bool gap=false;for(size_t i=0;i<3;++i){if(b.choices[i]==255)gap=true;else if(gap||b.choices[i]>=savedBuffs)return false;for(size_t j=0;j<i;++j)if(b.choices[i]<BUFFS&&b.choices[i]==b.choices[j])return false;}
     for(size_t i=0;i<6;++i){if(b.votes[i] < -2||b.votes[i]>=b.Count())return false;for(size_t j=0;j<i;++j)if(b.players[i]&&b.players[i]==b.players[j])return false;}
     return !b.open||(s.run&&s.authority&&b.Count()&&b.level>=0);
 }
 inline std::vector<unsigned char> Encode(const State&s) {
-    Writer w;w.Put(0x33504d54);WriteShared(w,s.shared);w.Put(s.player,8);w.Put(s.serial,8);
+    const bool newFields = s.supportSun || s.shared.stacks[COUNTEROFFENSIVE] ||
+        std::find(s.shared.ballot.choices.begin(),s.shared.ballot.choices.end(),COUNTEROFFENSIVE)!=s.shared.ballot.choices.end();
+    Writer w;w.Put(newFields ? 0x34504d54 : 0x33504d54);
+    WriteShared(w,s.shared,newFields ? BUFFS : PRE_COUNTEROFFENSIVE_BUFFS);
+    w.Put(s.player,8);w.Put(s.serial,8);
     w.Put(s.localLevel);w.Put(s.attempt);w.Put(s.reliefReceivedLevel);w.Put(s.reliefReceivedAttempt);w.Put(s.allow,1);
     w.Put(s.cooldown);w.Put(s.baselineSun);w.Put(s.baselineCooldown);w.Blob(s.baselinePackets);WriteStrike(w,s.outgoing);
     w.Put(s.receipts.size(),2);
@@ -198,11 +204,12 @@ inline std::vector<unsigned char> Encode(const State&s) {
     w.Put(s.repairCooldown);w.Put(s.groupGifts.size(),1);for(const auto&g:s.groupGifts)WriteGift(w,g);
     w.Put(s.aidPlants.size(),2);for(const auto&a:s.aidPlants){w.Put(a.plant);WriteStrike(w,a.strike);}
     w.Put(s.aidFreezes.size(),2);for(const auto&f:s.aidFreezes){w.Put(f.zombie);w.Put(f.armor,1);}
+    if(newFields){w.Put(s.supportSun,8);w.Put(s.levelSupportSun,8);}
     return w.data;
 }
 inline bool Decode(const std::vector<unsigned char>&bytes,State&out) {
-    Reader r{bytes};State s;const auto version=r.Get();const bool legacy=version==0x31504d54;const bool extended=version==0x33504d54;
-    if((!legacy&&!extended&&version!=0x32504d54)||!ReadShared(r,s.shared,legacy,extended?BUFFS:8))return false;
+    Reader r{bytes};State s;const auto version=r.Get();const bool legacy=version==0x31504d54;const bool newFields=version==0x34504d54;const bool extended=version==0x33504d54||newFields;
+    if((!legacy&&!extended&&version!=0x32504d54)||!ReadShared(r,s.shared,legacy,newFields?BUFFS:extended?PRE_COUNTEROFFENSIVE_BUFFS:8))return false;
     s.player=r.Get(8);s.serial=r.Get(8);s.localLevel=int32_t(r.Get());s.attempt=r.Get();s.reliefReceivedLevel=int32_t(r.Get());s.reliefReceivedAttempt=r.Get();
     auto allow=r.Get(1);s.allow=allow!=0;s.cooldown=int32_t(r.Get());s.baselineSun=int32_t(r.Get());s.baselineCooldown=int32_t(r.Get());
     if(!r.Blob(s.baselinePackets,4096)||s.baselinePackets.size()%14||!ReadStrike(r,s.outgoing,extended))return false;
@@ -221,6 +228,10 @@ inline bool Decode(const std::vector<unsigned char>&bytes,State&out) {
         for(size_t i=0;i<n;++i){Gift g;if(!ReadGift(r,g))return false;for(const auto&old:s.groupGifts)if(old.peer==g.peer)return false;s.groupGifts.push_back(g);}
         auto plants=r.Get(2);if(plants>2048)return false;for(size_t i=0;i<plants;++i){AidPlant a;a.plant=uint32_t(r.Get());if(!a.plant||!ReadStrike(r,a.strike)||a.strike.phase!=EXECUTED)return false;for(const auto&old:s.aidPlants)if(old.plant==a.plant)return false;s.aidPlants.push_back(a);}
         auto freezes=r.Get(2);if(freezes>2048)return false;for(size_t i=0;i<freezes;++i){AidFreeze f;f.zombie=uint32_t(r.Get());auto armor=r.Get(1);f.armor=armor!=0;if(!f.zombie||armor>1)return false;for(const auto&old:s.aidFreezes)if(old.zombie==f.zombie)return false;s.aidFreezes.push_back(f);}}
+    if(newFields){
+        s.supportSun=r.Get(8);s.levelSupportSun=r.Get(8);
+        if(s.levelSupportSun>s.supportSun||s.supportSun>static_cast<uint64_t>(INT64_MAX))return false;
+    }
     if(s.suppliedLevel < -1||s.suppliedLevel>=60000||s.rescuedLevel < -1||s.rescuedLevel>=60000||s.restrictedSun<0)return false;
     if(!r.ok||r.at!=bytes.size()||allow>1||s.localLevel < -1||s.localLevel>=60000||
        s.reliefReceivedLevel < -1||s.reliefReceivedLevel>=60000||s.giftCooldown<0||s.giftCooldown>6000||s.cooldown<0||s.cooldown>2000||s.baselineCooldown<0||s.baselineCooldown>2000||s.baselineSun<0||(s.sharedUsed&~PLANTS)||(s.speciesWon&~uint64_t(127))||s.endlessCleared>60000)return false;

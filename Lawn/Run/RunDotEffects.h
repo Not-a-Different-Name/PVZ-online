@@ -1,4 +1,5 @@
 #pragma once
+#include "RunState.h"
 #include "../../LawnApp.h"
 #include "../Board.h"
 #include "../Zombie.h"
@@ -71,9 +72,11 @@ inline void Update(Zombie* z) {
     // Old saves already contain Scorched Earth duration. Preserve its former next-tick phase.
     if(z->mScorchedCounter>0 && state.scorchTick<=0)state.scorchTick=(z->mScorchedCounter-1)%100+1;
     DamageStats::Source source(z->mApp->mDamageStats,true);
+    const auto* run = z->mApp->GetRunState();
+    const auto plantDamage = [run](int damage) { return run && TeamAttackContext::sourceSeed < 0 ? run->BoostTeamPlantDamage(damage) : damage; };
     if(Tick(state.butterFrames,state.butterTick)) {
         const int damage=ButterDamage(z->mBodyHealth);
-        if(damage>0)z->TakeDamage(damage,0U);
+        if(damage>0)z->TakeDamage(plantDamage(damage),0U);
     }
     if(!Alive(z)){states.erase(id);z->mScorchedCounter=0;return;}
     if(Tick(z->mScorchedCounter,state.scorchTick)) {
@@ -82,11 +85,11 @@ inline void Update(Zombie* z) {
         if(stacks>0){
             const int damage=BurnDamage(z->mBodyHealth,stacks);
             if(state.scorchPlayer){TeamAttackContext::ExactBlast exact;z->TakeDamage(int(std::min<int64_t>(INT32_MAX,int64_t(damage)*state.scorchMultiplier/1000)),0U);}
-            else z->TakeDamage(damage,0U);
+            else z->TakeDamage(plantDamage(damage),0U);
         }
     }
     if(!Alive(z)){states.erase(id);z->mScorchedCounter=0;return;}
-    if(Tick(state.emberFrames,state.emberTick))z->TakeDamage(BurnDamage(z->mBodyHealth,1),0U);
+    if(Tick(state.emberFrames,state.emberTick))z->TakeDamage(plantDamage(BurnDamage(z->mBodyHealth,1)),0U);
     if(!Alive(z)){states.erase(id);z->mScorchedCounter=0;return;}
     if(state.butterFrames>0 || z->mScorchedCounter>0 || state.emberFrames>0)states[id]=state;
     else states.erase(id);
