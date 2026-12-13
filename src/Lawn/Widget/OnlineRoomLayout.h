@@ -1,5 +1,6 @@
 #pragma once
 #include "OnlineUiDraw.h"
+#include "../Run/RunState.h"
 #include "../Online/Matchmaking.h"
 #include "PlayerRoomText.h"
 #include "NameplateDraw.h"
@@ -102,45 +103,29 @@ inline Rect Seats(){return Rect(40,480,160,46);}
 inline Rect Disconnect(){return Rect(216,480,160,46);}
 inline Rect Close(){return Rect(392,480,152,46);}
 inline Rect Start(){return Rect(560,480,160,46);}
-inline Rect MemberBox(int i){return Rect(40+(i%2)*352,254+(i/2)*62,328,56);}
-// Keep the relay's combat order, then show spectators and empty seats.
-inline std::array<uint8_t, NetProto::MAX_PLAYERS> DisplayMemberOrder(const NetSession& session) {
-    std::array<uint8_t, NetProto::MAX_PLAYERS> order{};
-    size_t count = 0;
-    uint8_t included = 0;
+inline Rect MemberBox(int i){return Rect(40+(i%2)*352,250+(i/2)*57,328,53);}
+inline RoomPresentation::SeatOrder DisplayMemberOrder(const NetSession& session) {
+    auto order = RoomPresentation::RelayOrder(session);
+    auto next = std::find(order.begin(), order.end(), 0);
     auto append = [&](uint8_t seat) {
-        if (!seat || (included & (1u << seat))) return;
-        order[count++] = seat;
-        included |= 1u << seat;
+        if (std::find(order.begin(), next, seat) == next) *next++ = seat;
     };
-
-    if (session.SharedRoom()) {
-        const auto& members = session.RoomMembers();
-        for (auto seat : session.RoomMemberOrder()) {
-            if (seat && members[seat].identity && !members[seat].Spectator()) append(seat);
-        }
-        for (uint8_t seat = 1; seat <= NetProto::MAX_PLAYERS; ++seat) {
-            if (members[seat].identity && members[seat].Spectator()) append(seat);
-        }
-    } else {
-        if (session.SupportsWatchRoom()) {
-            for (auto seat : session.WatchCombatOrder()) {
-                if (seat && session.IsSeatOccupied(seat) && !session.IsWaitingForNextRound(seat)) append(seat);
-            }
-        }
-        for (uint8_t seat = 1; seat <= NetProto::MAX_PLAYERS; ++seat) {
-            if (session.IsSeatOccupied(seat)) append(seat);
-        }
+    for (uint8_t seat = 1; seat <= NetProto::MAX_PLAYERS; ++seat) {
+        const bool occupied = session.SharedRoom() ? session.RoomMembers()[seat].identity != 0 : session.IsSeatOccupied(seat);
+        if (occupied) append(seat);
     }
     for (uint8_t seat = 1; seat <= NetProto::MAX_PLAYERS; ++seat) append(seat);
     return order;
 }
 struct Selection {
-    uint8_t seat=0, pressed=0;
+    uint8_t pressed=0;
     uint32_t identity=0, pressedIdentity=0;
     uint8_t Selected(const NetSession* session) const {
         if(!session || !session->SharedRoom())return 0;
-        if(seat && session->RoomMembers()[seat].identity==identity)return seat;
+        if (identity) {
+            for (uint8_t candidate = 1; candidate <= NetProto::MAX_PLAYERS; ++candidate)
+                if (session->RoomMembers()[candidate].identity == identity) return candidate;
+        }
         return session->GetLocalSeat();
     }
     static uint8_t Hit(const NetSession* session,int x,int y) {
@@ -156,7 +141,7 @@ struct Selection {
     }
     void Up(const NetSession* session,int x,int y,int clicks) {
         if(clicks>0 && pressed && Hit(session,x,y)==pressed && session->RoomMembers()[pressed].identity==pressedIdentity) {
-            seat=pressed;identity=pressedIdentity;
+            identity=pressedIdentity;
         }
         pressed=0;
     }
@@ -213,12 +198,25 @@ inline void Draw(Graphics* g,LawnApp* app,const std::string& detail,const std::s
     DrawRoomStrip(g,Rect(40,92,680,84));
     const auto view=PlayerRoomText::Capture(app,CanStart(app),NeedsPlayers(s));
     SeatUi::Text(g,PlayerRoomText::Title(view),56,121,412,23,view.mismatch?Color(255,175,120):Color(245,230,165));
+    if (view.connected && !view.mismatch) {
+        const char* finale = app->mBoard && app->mRunState ?
+            (app->mRunState->IsEndless() ? ModText::Tr("无尽模式","Endless mode") :
+                (app->mRunState->mBossFlag & RunState::BOSS_FINALE) ? ModText::Tr("僵王终章 · 开启","Zomboss finale · On") : ModText::Tr("僵王终章 · 关闭","Zomboss finale · Off")) :
+            !s->SupportsBossFinale() ? ModText::Tr("僵王终章 · 此连接不可用","Zomboss finale · Unavailable") :
+            s->mMatchMode >= 0 ? ModText::Tr("僵王终章 · 固定开启","Zomboss finale · Fixed on") :
+            ModText::Tr("僵王终章 · 开局设置","Zomboss finale · Run settings");
+        SeatUi::Text(g,finale,410,121,294,16,Color(190,215,225),true);
+    }
     if(view.mismatch)SeatUi::Text(g,ModText::Tr("本机 MOD","Your build: MOD")+std::to_string(NetProto::MOD_BUILD),488,121,216,14,Color(255,175,120));
     std::string hint=PlayerRoomText::Hint(view,detail);
     if(s->mMatchMode>=0 && s->mMatching) {
         const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now()-s->mMatchWaitingSince).count();
         hint=std::string(ModText::Tr("匹配中 · ","Matching / "))+Matchmaking::ModeName(s->mMatchMode)+" / "+std::to_string(elapsed)+ModText::Tr(" 秒 · 2人起由房主开始","s / Host starts with 2+");
     } else if(s->mMatchMode>=0 && !s->mDirectoryStarted)hint=std::string(Matchmaking::ModeName(s->mMatchMode))+ModText::Tr(" · 固定规则 · 首波30秒"," / Fixed rules / First wave 30s");
+    if (view.connected && !view.mismatch) {
+        const auto operation = RoomPresentation::SwapStatus(*s);
+        if (!operation.empty()) hint = operation;
+    }
     SeatUi::Paragraph(g,hint,Rect(56,130,648,42),17,view.mismatch?Color(255,175,120):Color(210,220,225));
     if(active) {
         DrawRoomStrip(g,Rect(40,188,680,54));
@@ -228,19 +226,47 @@ inline void Draw(Graphics* g,LawnApp* app,const std::string& detail,const std::s
         if(members)caption+="  |  "+std::to_string(members)+"/6";
         SeatUi::Text(g,caption,54,222,190,20,Color(245,230,165));
         const auto order=DisplayMemberOrder(*s);
+        const auto relay=RoomPresentation::RelayOrder(*s);
         for(int i=0;i<NetProto::MAX_PLAYERS;++i) {
             const int seat=order[i];const Rect box=MemberBox(i);
-            if(s->SharedRoom()) {
-                const auto& member=s->RoomMembers()[seat];
+            const int rank=RoomPresentation::RelayRank(relay,seat);
+            if (s->SharedRoom() || rank) {
                 DrawRoomStrip(g,box,seat==selected);
-                const auto name=member.identity?member.name:ModText::Tr("空席位","Open seat");
-                SeatUi::Text(g,SeatUi::Fit(name,300,20),box.mX+10,box.mY+23,308,20,Color(245,230,165));
-                if(member.identity) {
-                    std::string tag=member.Spectator()?ModText::Tr("观众","Viewer"):ModText::Tr("参战","Combat");
-                    if(member.Offline())tag+=ModText::Tr(" · 重连保留"," · Reconnect hold");
-                    else if(member.Pending())tag+=ModText::Tr(" · 等待切换"," · Switch pending");
-                    if(seat==s->GetLocalSeat())tag+=ModText::Tr(" · 你"," · You");
-                    SeatUi::Text(g,tag,box.mX+10,box.mY+47,308,17,Color(190,215,225));
+                const auto& member=s->RoomMembers()[seat];
+                const bool occupied=s->SharedRoom()?member.identity!=0:s->IsSeatOccupied(seat);
+                const auto name=occupied?(s->SharedRoom()?member.name:s->GetSeatName(seat)):ModText::Tr("空席位","Open seat");
+                const auto badge=rank?std::to_string(rank):"—";
+                Graphics rankBadge(*g);
+                rankBadge.SetColor(rank?Color(68,78,58):Color(43,49,60));
+                rankBadge.FillRect(box.mX+8,box.mY+8,34,40);
+                SeatUi::Text(g,badge,box.mX+8,box.mY+35,34,19,rank?Color(245,230,165):Color(165,175,185),true);
+                const int nameplate = occupied ? NameplatePresentation::ForSeat(app,static_cast<uint8_t>(seat)) : 0;
+                if (nameplate) NameplateDraw::Draw(g,Rect(box.mX+45,box.mY+1,174,28),nameplate,name);
+                else SeatUi::Text(g,SeatUi::Fit(name,168,20),box.mX+52,box.mY+23,168,20,Color(245,230,165));
+                if(occupied) {
+                    std::string identity;
+                    if(seat==s->GetLocalSeat())identity=ModText::Tr("你","You");
+                    if(seat==s->GetHostSeat()) {
+                        if(!identity.empty())identity+=" · ";
+                        identity+=ModText::Tr("房主","Host");
+                    }
+                    const auto off=s->SharedRoom()?member.Offline():s->IsSeatOffline(seat);
+                    const auto spectator=s->SharedRoom()&&member.Spectator();
+                    const auto pending=s->SharedRoom()&&member.Pending();
+                    std::string tag=off?ModText::Tr("离线 · 席位保留","Offline · seat held"):
+                        pending?ModText::Tr("等待切换身份","Role switch pending"):
+                        spectator?ModText::Tr("观众","Viewer"):
+                        s->IsWaitingForNextRound(seat)?ModText::Tr("等待下一关","Waiting for next stage"):
+                        rank?(rank<static_cast<int>(relay.size())&&relay[rank] ?
+                            ModText::Tr("漏怪 → P","Leaks → P")+std::to_string(relay[rank]) :
+                            rank==1?ModText::Tr("参战","Combat"):ModText::Tr("末位 · 接力终点","Last in relay")):
+                        ModText::Tr("参战席","Combat seat");
+                    SeatUi::Text(g,"P"+std::to_string(seat)+(identity.empty()?"":" · "+identity),
+                        box.mX+224,box.mY+23,98,15,Color(170,225,255));
+                    const auto build = s->SharedRoom()?member.build:RoomPresentation::SeatBuild(s,seat);
+                    const auto version = PlayerRoomText::VersionBadge(build);
+                    SeatUi::Text(g,tag,box.mX+52,box.mY+47,version.empty()?268:158,17,off?Color(255,175,120):Color(190,215,225));
+                    if (!version.empty()) SeatUi::Text(g,version,box.mX+214,box.mY+47,110,14,Color(255,175,120));
                 }
                 continue;
             }
@@ -253,7 +279,7 @@ inline void Draw(Graphics* g,LawnApp* app,const std::string& detail,const std::s
                 box.mX+10,box.mY+47,occupied?176:308,18,s->IsSeatOffline((uint8_t)seat)?Color(255,175,120):Color(190,215,225));
             if(occupied){const auto build=RoomPresentation::SeatBuild(s,seat);const auto badge=PlayerRoomText::VersionBadge(build);if(!badge.empty())SeatUi::Text(g,badge,box.mX+196,box.mY+47,122,14,build?Color(255,175,120):Color(145,160,165));}
         }
-        if(s->IsConnected()&&s->GetOccupiedSeatCount()>1&&(!s->IsRelay()||app->mBoard))SeatUi::Text(g,RoomPresentation::Order(s),40,450,420,18,Color(215,215,195));
+        SeatUi::Text(g,RoomPresentation::Order(s),40,435,680,17,Color(215,225,195));
     }
 }
 }

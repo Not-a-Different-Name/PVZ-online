@@ -1261,8 +1261,8 @@ void NetSession::ApplySeatSwap(uint8_t theSeatA, uint8_t theSeatB)
 	else if (mHostSeat == theSeatB) mHostSeat = theSeatA;
     PreparationSeatSwapApplied(theSeatA,theSeatB);
 
-	SetNotice((NetText("已换到 P", "You are now P")
-		+ std::to_string((unsigned)mLocalSeat) + NetText("。", ".")).c_str());
+    SetNotice((NetText("换位完成 · P", "Swap complete · P") + std::to_string(theSeatA) + " " +
+        GetSeatName(theSeatA) + " / P" + std::to_string(theSeatB) + " " + GetSeatName(theSeatB)).c_str());
 	NetworkLog("[net] positions swapped - local seat %u", (unsigned)mLocalSeat);
 }
 

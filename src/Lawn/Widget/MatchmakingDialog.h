@@ -73,8 +73,8 @@ public:
         if(!readOnly)
             OnlineRoomLayout::DrawRoomButton(g,Start(),Busy()||cleaning?ModText::Tr("匹配中…","Matching..."):
                 ModText::Tr("开始匹配","Start matching"),!Busy()&&!cancelling&&!cleaning,down==4);
-        const char* zh[]={"至少 2 人，由房主手动开始，最多 6 席。","难度 ×1 · 数量 ×1 · 波次间隔 ×1 · 首波 30 秒","增益选择 ×1 · 植物僵尸关 · 移速成长关","每新场景选 1 条僵尸强化 · 场景难度阶梯 ×1.33","关底首领照常出现，另有僵王终章"};
-        const char* en[]={"Host starts with 2+ players. Up to 6 seats.","Difficulty x1 / Count x1 / Interval x1 / First wave 30s","Buff picks x1 / ZomBotany off / Speed growth off","1 zombie buff per scene / Scene scaling x1.33","Regular bosses plus a Zomboss finale"};
+        const char* zh[]={"至少 2 人，由房主手动开始，最多 6 席。","难度 ×1 · 数量 ×1 · 波次间隔 ×1 · 首波 30 秒","增益选择 ×1 · 植物僵尸关 · 移速成长关","每新场景选 1 条僵尸强化 · 场景难度阶梯 ×1.33","僵王终章固定开启 · 关底首领照常出现"};
+        const char* en[]={"Host starts with 2+ players. Up to 6 seats.","Difficulty x1 / Count x1 / Interval x1 / First wave 30s","Buff picks x1 / ZomBotany off / Speed growth off","1 zombie buff per scene / Scene scaling x1.33","Zomboss finale fixed on / Regular bosses included"};
         for(int i=0;i<5;++i)SeatUi::Text(g,ModText::Tr(zh[i],en[i]),48,(readOnly?225:338)+i*27,664,17,Color(225,225,205),true);
         std::string status=client.error;
         if(Busy()&&!cancelling){const auto seconds=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now()-began).count();status=std::string(ModText::Tr("匹配中… ","Matching... "))+std::to_string(seconds)+ModText::Tr(" 秒","s");}

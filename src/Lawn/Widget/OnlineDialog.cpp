@@ -84,7 +84,7 @@ OnlineDialog::OnlineDialog(LawnApp* app)
     place(3,ModText::Tr("创建房间","Create room"),Create());
     place(4,ModText::Tr("加入房间","Join room"),Join());
     place(5,ModText::Tr("断开连接","Disconnect"),Disconnect());
-    place(8,ModText::Tr("队友","Seats"),Seats());
+    place(8,ModText::Tr("顺位与换位","Seats / Swap"),Seats());
     place(6,ModText::Tr("返回","Back"),Close());
     place(7,ModText::Tr("开始游戏","Start game"),Start());
     place(20,ModText::Tr("一键匹配","Find a team"),Match(mPage));
@@ -202,7 +202,7 @@ void OnlineDialog::Draw(Sexy::Graphics* g)
 {
     auto* s=mApp->mOnlineSession.get();
     std::string detail=!mInputError.empty()?mInputError:s->GetStatusText();
-    if(s->IsConnected()&&s->HasIncomingSwapRequest())detail=ModText::Tr("点「队友」答复换位申请。","Open Seats to answer the swap request.");
+    if(s->IsConnected()&&s->HasIncomingSwapRequest())detail=ModText::Tr("点「顺位与换位」答复申请。","Open Seats to answer the swap request.");
     else if(s->IsConnected()&&mApp->mOnlineWaitingStartAck)detail=RoomPresentation::WaitingSeats(s,true);
     else if(s->IsConnected()&&!s->IsHostSeat())detail=ModText::Tr("等房主选择玩法。","Wait for the host to choose a mode.");
     OnlineRoomLayout::Draw(g,mApp,detail,mLocalIp,mPage,mRoomSelection.Selected(mApp->mOnlineSession.get()));

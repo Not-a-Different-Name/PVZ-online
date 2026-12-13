@@ -185,9 +185,15 @@ void RunFlowScreen::RefreshModePage()
         bool visible = b->mId == 9 || b->mId == 28 ||
             (navigation ? mAdvanced : advanced ? mAdvanced && optionIndex>=0 && optionIndex / 4 == mAdvancedPage : !mAdvanced);
         if (b->mId == 39) {
-            visible = visible && (!mApp->mOnlineSession || mApp->mOnlineSession->SupportsBossFinale());
-            b->mLabel = (mBossFlag & RunState::BOSS_FINALE) ?
-                ModText::Tr("僵王终章：开", "Zomboss finale: on") : ModText::Tr("僵王终章：关", "Zomboss finale: off");
+            const auto* session = mApp->mOnlineSession.get();
+            const bool online = session && session->IsActive();
+            const bool supported = !online || session->SupportsBossFinale();
+            const bool fixed = online && session->mMatchMode >= 0;
+            b->SetDisabled(!supported || fixed);
+            b->mLabel = !supported ? ModText::Tr("僵王终章：不可用", "Zomboss finale: unavailable") :
+                fixed ? ModText::Tr("僵王终章：固定开启", "Zomboss finale: fixed on") :
+                (mBossFlag & RunState::BOSS_FINALE) ? ModText::Tr("僵王终章：开", "Zomboss finale: on") :
+                ModText::Tr("僵王终章：关", "Zomboss finale: off");
         }
         b->SetVisible(visible);
         if (advanced && optionIndex >= 0)
@@ -349,7 +355,9 @@ void RunFlowScreen::ButtonDepress(int id)
             const char* tiers[]={ModText::Tr("无","none"),"x1.03","x1.05"};
             mSpeedButton->mLabel=ModText::Format(mEndlessPage?"移速成长（每五关）：{}":"移速成长（每场景）：{}","Speed growth: {}",tiers[mSpeedTier]);return;}
         if(id>=40&&id<=42){mDifficulty=id-40;RefreshOptionLabels();RefreshModePage();return;}
-        if (id == 39 && !mEndlessPage && (!mApp->mOnlineSession || mApp->mOnlineSession->SupportsBossFinale())) {
+        if (id == 39 && !mEndlessPage) {
+            const auto* session = mApp->mOnlineSession.get();
+            if (session && session->IsActive() && (!session->SupportsBossFinale() || session->mMatchMode >= 0)) return;
             mBossFlag ^= RunState::BOSS_FINALE;
             RefreshModePage();
             return;

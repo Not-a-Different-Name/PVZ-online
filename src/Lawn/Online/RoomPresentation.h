@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include "NetSession.h"
 #include "RelayNodes.h"
 #include "PrivateEndpoint.h"
@@ -107,15 +109,48 @@ inline std::string SeatName(const NetSession* s,int seat) {
     if(s->IsSeatOffline((uint8_t)seat))text+=ModText::Tr(" [断线保留]"," [Held offline]");
     return text;
 }
-inline std::string Order(const NetSession* s) {
-    if(!Active(s))return ModText::Tr("加入房间后显示接力顺序","Join a room to see relay order");
-    std::string line=ModText::Tr("漏怪接力：","Leak relay: ");int count=0;
-    for(int seat=1;seat<=NetProto::MAX_PLAYERS;++seat)if(s->IsSeatOccupied((uint8_t)seat)) {
-        if(count++)line+=ModText::Tr(" → "," -> ");line+="P"+std::to_string(seat);
+using SeatOrder = std::array<uint8_t, NetProto::MAX_PLAYERS>;
+inline SeatOrder RelayOrder(const NetSession& session) {
+    SeatOrder order{};
+    size_t count = 0;
+    auto append = [&](uint8_t seat) {
+        if (seat && session.IsSeatOccupied(seat) && !session.IsSeatOffline(seat) &&
+            !session.IsWaitingForNextRound(seat))
+            order[count++] = seat;
+    };
+    if (session.SupportsWatchRoom()) {
+        for (auto seat : session.WatchCombatOrder()) append(seat);
+    } else {
+        for (uint8_t seat = 1; seat <= NetProto::MAX_PLAYERS; ++seat) append(seat);
     }
-    if(count==0)return ModText::Tr("席位分配后显示接力顺序","Relay order appears once seats are assigned");
-    if(count==1)return ModText::Tr("邀请队友加入接力","Invite teammates for relay");
-    return line+ModText::Tr("（末席漏怪，全队失败）"," (last-seat leak loses the run)");
+    return order;
+}
+inline int RelayRank(const SeatOrder& order, uint8_t seat) {
+    if (!seat) return 0;
+    const auto row = std::find(order.begin(), order.end(), seat);
+    return row == order.end() ? 0 : static_cast<int>(row - order.begin()) + 1;
+}
+inline std::string Order(const NetSession* s) {
+    if (!Active(s)) return ModText::Tr("等待分配席位","Waiting for seats");
+    const auto order = RelayOrder(*s);
+    if (!order[0]) return ModText::Tr("暂无接力顺位","No relay order yet");
+    std::string line = ModText::Tr("漏怪接力  ","Leak relay  ");
+    for (size_t i = 0; i < order.size() && order[i]; ++i) {
+        if (i) line += " → ";
+        line += "P" + std::to_string(order[i]);
+    }
+    return line;
+}
+inline std::string SwapStatus(const NetSession& s) {
+    if (s.HasIncomingSwapRequest()) {
+        const auto seat = s.GetSwapRequesterSeat();
+        return SeatName(&s, seat) + ModText::Tr(" 请求换位，请在「顺位与换位」答复"," requests a swap. Open Seats / Swap to reply.");
+    }
+    if (s.IsSwapRequestPending()) {
+        const auto seat = s.GetSwapTargetSeat();
+        return ModText::Tr("等待换位答复 · ","Waiting for swap reply · ") + SeatName(&s, seat);
+    }
+    return s.GetNoticeText();
 }
 // @pvz-online: explain why preparation is held instead of showing an inert ready button.
 inline std::string PreparationStatus(NetSession* s) {

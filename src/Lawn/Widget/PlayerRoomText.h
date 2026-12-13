@@ -57,7 +57,7 @@ inline std::string Hint(const View& view,const std::string& fallback) {
     if(view.connection==NetSession::State::CONNECTING||view.connection==NetSession::State::HANDSHAKING)return ModText::Tr("请稍等，暂时不用重复点击。","Please wait. No need to click again.");
     if(view.connection==NetSession::State::RECONNECTING)return ModText::Tr("请稍等，连接恢复后继续本局。","Please wait. Play resumes when reconnected.");
     if(view.mismatch)return ModText::Tr("请全队更新到同一版本，再重新加入房间。","Update to the same game version, then rejoin.");
-    if(view.swapRequest)return ModText::Tr("点「队友」查看并答复换位申请。","Open Seats to answer the swap request.");
+    if(view.swapRequest)return ModText::Tr("点「顺位与换位」查看并答复申请。","Open Seats to answer the swap request.");
     if(view.reconnecting)return ModText::Tr("请稍等，连接恢复后继续本局。","Please wait. Play resumes when reconnected.");
     if(view.waitingRound)return ModText::Tr("等下一关开始，不用重新加入。","Wait for the next level. No need to join again.");
     if(view.needsPlayers)return ModText::Tr("点「复制邀请」发给朋友；至少2人才能开始。","Copy invite and send it to a friend. At least 2 players are needed.");
