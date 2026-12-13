@@ -27,7 +27,7 @@ static std::string SectionTitle(int page)
 		ModText::Tr("出怪设置", "Zombie settings"),
 		ModText::Tr("成长与首领", "Growth and bosses"),
 		ModText::Tr("场景与强化", "Scenes and boosts"),
-		ModText::Tr("本机操作", "Local controls"),
+		ModText::Tr("本机操作与终章", "Local controls & finale"),
         ModText::Tr("伤害统计", "Damage statistics")
 	};
 	return names[page];
@@ -110,7 +110,14 @@ RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTemp
 	if (mSlideSel != 0 && mSlideSel != 1) mSlideSel = 1;	// 非法档归开（同"默认开"口径）
 	mBossSel = theEndless ? (theEndlessOptions&3) : (theBossSel & 3);
     mFinaleSel = !theEndless && (theBossSel & RunState::BOSS_FINALE);
-    mFinaleCaption = ModText::Tr("僵王终章（追加黑夜屋顶）", "Zomboss finale (night roof)");
+    const auto* session = mApp->mOnlineSession;
+    const bool online = session && session->IsActive();
+    const bool supported = !online || session->SupportsBossFinale();
+    const bool fixed = online && session->mMatchMode >= 0;
+    if (!supported || fixed) mFinaleSel = supported && fixed;
+    mFinaleCaption = !supported ? ModText::Tr("僵王终章（此连接不可用）", "Zomboss finale (unavailable)") :
+        fixed ? ModText::Tr("僵王终章（匹配固定开启）", "Zomboss finale (fixed on)") :
+        ModText::Tr("僵王终章（追加黑夜屋顶）", "Zomboss finale (night roof)");
     mFinaleLabels[0] = ModText::Tr("关闭", "Off");
     mFinaleLabels[1] = ModText::Tr("开启", "On");
 	if (mBossSel < 0 || mBossSel > 2) mBossSel = 0;	// 非法档归关（2026-10-16 起三档）
@@ -379,7 +386,13 @@ void RunOptionsDialog::PlaceRows()
 		int aX = (mWidth - aRowWidth) / 2;
 		for (int i = 0; i < kRowCounts[aRow]; i++)
 		{
-			aSlots[aRow][i]->Resize(aX, aButtonY, aWidthSets[aRow][i], aButtonHeight);
+            if (aRow == 15) {
+                const auto* session = mApp->mOnlineSession;
+                aSlots[aRow][i]->SetDisabled(session && session->IsActive() &&
+                    (!session->SupportsBossFinale() || session->mMatchMode >= 0));
+            }
+			const int buttonY = aRow == 15 && aSlots[aRow][i]->mDisabled ? -2000 : aButtonY;
+			aSlots[aRow][i]->Resize(aX, buttonY, aWidthSets[aRow][i], aButtonHeight);
 			aX += aWidthSets[aRow][i] + kGapX;
 		}
 	}
@@ -469,7 +482,10 @@ void RunOptionsDialog::Draw(Graphics* g)
 	{
 		if (RowPage(aRow) != mPage) continue;
 		if (RowPage(aRow)<0) continue;	// 无尽档不摆（同 PlaceRows）
-		DrawRowCaption(g, aCaptionFont, *aCaptions[aRow], mCaptionYs[aRow], mWidth);
+        std::string caption = *aCaptions[aRow];
+        if (aRow == 15 && !mFinaleButtons[0]->mDisabled)
+            caption += mFinaleSel ? ModText::Tr(" · 已开启"," · On") : ModText::Tr(" · 已关闭"," · Off");
+		DrawRowCaption(g, aCaptionFont, caption, mCaptionYs[aRow], mWidth);
 	}
 
 	// 翻页行中间的「第 n / m 页」。
@@ -494,6 +510,8 @@ void RunOptionsDialog::ButtonPress(int theId)
 void RunOptionsDialog::ButtonDepress(int theId)
 {
     if (theId == RunOptionsDialog_Finale0 || theId == RunOptionsDialog_Finale0 + 1) {
+        const auto* session = mApp->mOnlineSession;
+        if (session && session->IsActive() && (!session->SupportsBossFinale() || session->mMatchMode >= 0)) return;
         mFinaleSel = theId - RunOptionsDialog_Finale0;
         for (int i = 0; i < 2; ++i) mFinaleButtons[i]->mInverted = (i == mFinaleSel);
         return;
@@ -616,7 +634,6 @@ void RunOptionsDialog::ButtonDepress(int theId)
 }
 
 int RunOptionsDialog::RowPage(int row) const {
-    if (row == 15 && (mApp->mOnlineSession && !mApp->mOnlineSession->SupportsBossFinale())) return -1;
     if(mShowLadderRow)return kRowPages[row];
     static const int pages[]={0,0,0,3,1,2,1,1,-1,3,2,2,4,4,4,-1};return pages[row];
 }

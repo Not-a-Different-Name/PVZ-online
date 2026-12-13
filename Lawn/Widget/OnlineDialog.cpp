@@ -106,7 +106,7 @@ OnlineDialog::OnlineDialog(LawnApp* theApp) :
 	mMatchButton=MakeOnlineButton(1224,this,ModText::Tr("一键匹配","Find a team"));
 	mStartButton = MakeOnlineButton(OnlineDialog_Start,this,ModText::Tr("开始游戏","Start game"));
 	mDisconnectButton = MakeOnlineButton(OnlineDialog::OnlineDialog_Disconnect, this, ModText::Tr("断开", "Disconnect"));
-	mSwapButton = MakeOnlineButton(OnlineDialog::OnlineDialog_Swap, this, ModText::Tr("队友", "Seats"));
+	mSwapButton = MakeOnlineButton(OnlineDialog::OnlineDialog_Swap, this, ModText::Tr("顺位与换位", "Seats / Swap"));
 	mAcceptButton = MakeOnlineButton(OnlineDialog::OnlineDialog_Accept, this, ModText::Tr("同意", "Accept"));
 	mRejectButton = MakeOnlineButton(OnlineDialog::OnlineDialog_Reject, this, ModText::Tr("拒绝", "Reject"));
 	mCreateRoomButton = MakeOnlineButton(OnlineDialog::OnlineDialog_CreateRoom, this, ModText::Tr("创建房间", "Create Room"));
@@ -334,7 +334,7 @@ void OnlineDialog::Draw(Graphics* g)
 {
     auto* session=mApp->mOnlineSession;
     std::string detail=session?session->GetStatusText():ModText::Tr("创建房间或输入房间码加入队友。","Create a room or enter a code to join your team.");
-    if(session&&session->IsConnected()&&session->HasIncomingSwapRequest())detail=ModText::Tr("点「队友」答复换位申请。","Open Seats to answer the swap request.");
+    if(session&&session->IsConnected()&&session->HasIncomingSwapRequest())detail=ModText::Tr("点「顺位与换位」答复申请。","Open Seats to answer the swap request.");
     else if(session&&session->IsConnected()&&mApp->mOnlineWaitingStartAck)detail=RoomPresentation::WaitingSeats(session,true);
     else if(session&&session->IsConnected()&&!session->IsHostSeat())detail=ModText::Tr("等房主选择玩法。","Wait for the host to choose a mode.");
     OnlineRoomLayout::Draw(g,mApp,detail,mLocalIpText,mPage,mRoomSelection.Selected(session));
