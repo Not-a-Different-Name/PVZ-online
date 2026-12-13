@@ -1,122 +1,59 @@
-# PvZ Online — 四人合作 PVE 联机改版
+# PvZ Online
 
-> 基于 [Patoke/re-plants-vs-zombies](https://github.com/Patoke/re-plants-vs-zombies)（《植物大战僵尸》GOTY 版
-> 逆向重制工程，原工程以 CC0 发布）开发的**联机 mod**。
->
-> **本仓库只包含代码，不含任何 PopCap 游戏资源。** 运行本 mod 需要你**自备正版
-> PvZ GOTY 的游戏文件**（见下方[合规声明](#️-合规声明)）。
+**MOD120 · 房间顺位与僵王终章**　[版本说明与校验文件](https://github.com/Not-a-Different-Name/PVZ-online/releases/tag/mod120-room-20261128)
 
-引擎为 2005 年的 SexyAppFramework；上游正在推进引擎现代化（C++23、以 GLFW 替换旧渲染后端，均在进行中）。
-本项目当前以 **x86 / MSVC / Windows 窗口化** 为唯一目标平台。
+Windows 和 Android 可以一起守草坪。每个人守自己的场地，漏掉的僵尸会交给下一位参战队友。参战和观战共用 6 个席位，推荐 3–5 人组队。
 
----
+| 平台 | 下载 | 如何开始 |
+| --- | --- | --- |
+| Windows | [完整 ZIP](https://github.com/Not-a-Different-Name/PVZ-online/releases/download/mod120-room-20261128/PvZ-Online-MOD120-RoomFinale-20261128-PC.zip) | 完整解压，双击「启动游戏.bat」。 |
+| Android 7.0 及以上 · ARM64 | [直接安装 APK](https://github.com/Not-a-Different-Name/PVZ-online/releases/download/mod120-room-20261128/PvZ-Online-MOD120-RoomFinale-20261128-arm64.apk) · [含说明的 ZIP](https://github.com/Not-a-Different-Name/PVZ-online/releases/download/mod120-room-20261128/PvZ-Online-MOD120-RoomFinale-20261128-Android.zip) | 使用同一签名的旧版可直接覆盖安装。 |
 
-## 玩法定位
+更新前请保存退出并备份存档。全队建议使用同一批 **RoomFinale 20261128** 客户端。文件名带「Source code」的压缩包供开发使用。
 
-把原版 PvZ 改造成 **4 人合作 PVE**：每位玩家拥有**自己的一块棋盘**，
-阵亡漏怪不会立刻结束，而是**传送给下一位玩家的棋盘**继续进攻；
-4 号位漏怪才算全队失败。过关后全队获得肉鸽式成长（三选一）。
+[Windows 源码](https://github.com/Not-a-Different-Name/PVZ-online/tree/pvz-online) · [Android 独立仓库](https://github.com/Not-a-Different-Name/PVZ-online-android/tree/android-port) · [主仓 Android 分支](https://github.com/Not-a-Different-Name/PVZ-online/tree/android-port)
 
-### 三模式规划
+默认分支 main 保留早期工程。请从上面两个平台的源码入口获取 MOD120。
 
-| 模式 | 主菜单入口 | 内容 | 状态 |
-|---|---|---|---|
-| **关卡模式联机** | Adventure（复用） | 原版冒险流程，5 种环境（前院昼 / 前院夜 / 泳池昼 / 泳池雾夜 / 屋顶昼，含 5-10 Boss 夜战） | ✅ 已启用 |
-| **无尽联机** | Survival（只留 Endless） | `SURVIVAL_ENDLESS_STAGE_1..5`（与上同 5 环境） | ✅ 已启用 |
-| **PVP（互相送怪）** | 灰置占位按钮 | 击杀传播玩法，待设计 | 占位已上线 |
+## 怎么和朋友开一局
 
-M1 已**隐藏**小游戏、解谜、生存 Normal/Hard、商店、禅境花园、僵尸工坊入口；
-**保留**图鉴、成就、换用户、选项、退出、帮助。
+1. 在「在线房间」创建房间，点「复制房号」或「复制邀请」发给队友。加入时输入四位房间码。
+2. 想调整防守顺序，打开「顺位与换位」向队友申请。对方答复后，房间会显示结果并刷新漏怪接力顺序。
+3. 由房主开始游戏。想直接找队友，可用「一键匹配」选择快速 5 关、标准 10 关或完整 25 关。至少两名在线玩家参战后，房主即可开局。
 
-### 联机架构（已定，M2 起实现）
+### 怎么看顺位
 
-- **棋盘主权分离**：每个客户端权威模拟自己的棋盘，跨棋盘只传离散事件（漏怪传递等）
-- **服务器无状态**：Go 写的房间 + 事件中继，可跑在 1G 内存的小型云服务器上
-- **刷怪分布**：4 席位自然刷怪比例 8:4:2:1；无除草机；漏怪保留剩余血量、从同行右侧入场
+**看名字左侧的顺位和下方的「漏怪接力」。** P 号标识席位。图中 P4 先守，接下来是 P2 和 P5。观众、等待下一关和离线保留的席位都跳过。
 
----
+![电脑端示例房间，换位完成后漏怪按 P4、P2、P5 的顺序接力](https://raw.githubusercontent.com/Not-a-Different-Name/PVZ-online/mod120-room-20261128/release/mod120-room/room.png)
 
-## 当前状态（2026-10）
+### 僵王终章怎么开
 
-- ✅ **M0 编译跑通**，主菜单三处缺陷已修复并实机验收：
-  - 背景被 Quick-Play 场景覆盖（`65d1ecb`）
-  - 成就页重构为顶层控件（`88e1f34`）
-  - 主菜单滑动错位（`2007637`）
-- ✅ 菜单阶段的历史堆断言（`_CrtIsValidHeapPointer`）在当前构建下**不复现，已结案**
-  （结案方法与代码审查见 `docs/03-过程与问题.md` §4.4）
-- ✅ **M1 模式裁剪已完成并实机验收**：主菜单只留冒险 / 生存 / PVP 占位三个入口
-  （`7c4f230` 入口裁剪、`0a9d2f3` 生存解锁、`eaa5695` PVP 灰置占位）
-- ⏭ **下一步：M2 双人局域网联机（漏怪传递）**
+| 开局方式 | 终章规则 |
+| --- | --- |
+| 单人闯关、支持终章的自建房 | 默认开启。开局前可在「高级选项 → 本机操作与终章」关闭。 |
+| 一键匹配 | 固定开启。快速、标准、完整模式分别在第 6、11、26 关迎战僵王。 |
+| 连接不支持终章 | 选项显示「不可用」。 |
 
----
+终章在常规关卡后追加黑夜屋顶战。联机时全队共同削减僵王血量。自建中继请使用 [MOD120 配套版本](https://github.com/Not-a-Different-Name/PVZ-online/releases/download/mod120-room-20261128/PvZ-Relay-MOD120-Linux-amd64.zip)。
 
-## 构建
+## MOD120 还有哪些变化
 
-**前置**：Visual Studio 2022（勾选「使用 C++ 的桌面开发」工作负载）。
-无需单独装 CMake/Ninja（用 VS 自带的）。
+- **撤销植物增益**　战斗中进入「增益 → 植物增益」，确认后移除所选词条的全部自有层数。每局一次，续档保留使用记录。
+- **逆势反攻**　每种已生效的僵尸强化使全队植物伤害提高 15%。同种强化叠多层只计一次。
+- **迅捷**　从第一至第五场景依次增加 0%、10%、20%、30%、40% 移速，僵王关增加 50%。
+- **队伍统计**　总伤害、首领伤害和支援卡实际消耗的阳光可以同表查看，也可切换本关和本局。
+- **安卓后台联机**　切换应用时会尝试保持房间连接，回到游戏后可继续使用原席位。
 
-**目录要求**：`third_party/`（zlib / libpng / libjpeg-turbo 三个本地依赖仓库）
-必须与 `re-plants-vs-zombies/` **并列**存放。
+## 源码与项目历史
 
-```bat
-:: 1. 构建（首次或改了 CMakeLists 时加 reconfig）
-cmd /c <pvz-online 根>\build-msvc.bat
+| 平台 | 开发分支 | 本次发布对应的源码 |
+| --- | --- | --- |
+| Windows | [pvz-online](https://github.com/Not-a-Different-Name/PVZ-online/tree/pvz-online) | [MOD120 房间修订版](https://github.com/Not-a-Different-Name/PVZ-online/tree/mod120-room-20261128) |
+| Android | [android-port](https://github.com/Not-a-Different-Name/PVZ-online-android/tree/android-port) | [MOD120 房间修订版](https://github.com/Not-a-Different-Name/PVZ-online-android/tree/mod120-room-20261128-android) |
 
-:: 2. 覆盖 exe 前先杀进程，否则报 Device or resource busy
-taskkill /F /IM SexyAppFramework.exe
-copy re-plants-vs-zombies\build-x86\SexyAppFramework.exe runtime\
+[早期工程的构建说明、仓库结构和开发记录](https://github.com/Not-a-Different-Name/PVZ-online/blob/e19f06525b8447c7b89992782f9b5cdb2dae4d46/README.md) · [全部版本](https://github.com/Not-a-Different-Name/PVZ-online/releases)
 
-:: 3. 必须以 runtime\ 为工作目录启动（靠它找 properties\resources.xml 与 main.pak）
-cd runtime
-SexyAppFramework.exe
-```
+本项目基于 [Patoke/re-plants-vs-zombies](https://github.com/Patoke/re-plants-vs-zombies) 和 [PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable)。感谢 PopCap、上游贡献者、[@rspforhp](https://github.com/rspforhp)、[@ruslan831](https://github.com/ruslan831) 和 GLFW 团队。游戏素材和商标归各自权利人所有，请使用合法取得的资源并遵守相应许可。
 
-产物固定为 `re-plants-vs-zombies/build-x86/SexyAppFramework.exe`（目标名勿改）。
-更多细节（换机器、依赖准备、法律边界）见 [`docs/01-转移与重建.md`](docs/01-转移与重建.md)。
-
----
-
-## 仓库结构
-
-| 路径 | 内容 |
-|---|---|
-| `SexyAppFramework/` | 引擎（上游代码）+ 本项目的构建补丁（`imagelib/CMakeLists.txt` 等，见 `CLAUDE.md`） |
-| `Lawn/` | 游戏逻辑（棋盘 `Board`、实体、界面 `Widget/GameSelector` 等） |
-| `docs/` | **交接文档**（转移重建 / 技术总结 / 问题结论 / 项目规范）——动手前先读 `docs/规范.md` |
-| `CLAUDE.md` | 项目指南（构建命令、代码地图、联机架构摘要） |
-| `.gitignore` | 已排除 `build-x86/`、`../runtime/`（游戏资源） |
-
-> 上游原版 README（英文，含引擎路线图与贡献规范）见
-> [Patoke/re-plants-vs-zombies](https://github.com/Patoke/re-plants-vs-zombies)。
-> 本项目遵循上游的编码风格与 `@Contributor` 注释标记规范；本项目自己的改动标 `@pvz-online`。
-
----
-
-## ⚖️ 合规声明
-
-- 本项目**不包含、不分发任何 PopCap 游戏资源**（美术 / 音频 / `main.pak` 等）。
-  发布物**只有代码**。
-- 运行需要你自己**合法购买**的《植物大战僵尸 GOTY 版》——从
-  [Steam](https://store.steampowered.com/app/3590/Plants_vs_Zombies_GOTY_Edition/) 购买后，
-  把游戏文件放到本地的 `runtime/` 目录（该目录已在 `.gitignore` 中排除，**永远不会入库**）。
-- 请勿以任何形式上传、分享或重新分发游戏资源文件。
-- 上游重制工程为 CC0；本项目同样**不宽恕盗版**。
-
----
-
-## 致谢
-
-- [@Patoke](https://github.com/Patoke) 与 [re-plants-vs-zombies](https://github.com/Patoke/re-plants-vs-zombies)
-  全体贡献者——本项目的全部基础
-- [@rspforhp](https://github.com/rspforhp)（0.9.9 版反编译）、[@ruslan831](https://github.com/ruslan831)（存档）
-- GLFW 团队（上游引擎的现代渲染路线）
-- PopCap——创造了 PvZ，并公开了 SexyAppFramework
-
----
-
-## 已知问题
-
-- **仅测试过窗口化 800×600**（DPI 感知已修）；不要强制全屏。
-- 主菜单三条修复之外的旧 UI 缺陷尚未逐一体检（见 `docs/03-过程与问题.md` 待办）。
-- 关卡内对局尚未做过堆检查长跑（菜单阶段已结案）。
-- 调试用环境变量 `PVZ_HEAPCHECK=late` 会在运行期周期性校验堆（仅在排查内存问题时使用）。
+[支持作者](https://afdian.com/a/pvzol) · [B 站主页](https://space.bilibili.com/491197058)
