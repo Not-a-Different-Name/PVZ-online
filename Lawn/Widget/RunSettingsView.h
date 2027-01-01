@@ -1,6 +1,7 @@
 #pragma once
 #include "OnlineUiDraw.h"
 #include "../Run/RunState.h"
+#include "RunPresetText.h"
 #include <vector>
 
 class RunSettingsView {
@@ -50,11 +51,17 @@ public:
                 ModText::Tr("新版", "Current") : ModText::Tr("旧版（沿用存档规则）", "Legacy (saved rules)")});
             entries.push_back({ModText::Tr("开局场景", "Starting scene"), Choice(run->mEndlessScene, scenes)});
         }
-        entries.push_back({ModText::Tr("出怪难度", "Spawn difficulty"), Choice(run->mDiff, difficulty, 1)});
+        if (run->mRules.tier) {
+            std::string tier = RunPresetText::Name(run->mRules.tier);
+            if (run->mRules.overrides) tier += ModText::Tr(" · 自定义"," / Custom");
+            entries.push_back({ModText::Tr("难度", "Difficulty"), tier});
+            entries.push_back({ModText::Tr("随机模式", "Random mode"), run->RandomBuffs() ?
+                ModText::Tr("开启 · 正面增益数 ×2","On / Positive buffs x2") : Toggle(false)});
+        } else entries.push_back({ModText::Tr("原出怪难度", "Legacy difficulty"), Choice(run->mDiff, difficulty, 1)});
         entries.push_back({ModText::Tr("出怪规模", "Spawn scale"), Choice(run->mScale, scale, 1)});
         entries.push_back({ModText::Tr("波间隔节奏", "Wave interval"), Choice(run->mTempo, tempo, 1)});
         entries.push_back({ModText::Tr("首波出怪", "First wave delay"), Choice(run->mFirstWave, firstWave)});
-        entries.push_back({ModText::Tr("植物僵尸", "ZomBotany"), Toggle(run->mZombotany != 0)});
+        entries.push_back({ModText::Tr("植物僵尸", "ZomBotany"), run->mZombotany == RunRules::FROM_NIGHT ? (run->IsEndless() ? ModText::Tr("第 6 关起","From level 6") : ModText::Tr("夜晚起","From night")) : Toggle(run->mZombotany != 0)});
         if (run->IsEndless()) {
             const int period = run->EndlessBossPeriod();
             entries.push_back({ModText::Tr("周期BOSS", "Boss cycle"), period == 5 ?
@@ -65,10 +72,15 @@ public:
             entries.push_back({ModText::Tr("僵王终章", "Zomboss finale"),
                 (run->mBossFlag & RunState::BOSS_FINALE) ? ModText::Tr("开启", "On") : ModText::Tr("关闭", "Off")});
         }
-        entries.push_back({ModText::Tr("增益倍选（屏数）", "Buff pick screens"),
-            "x" + std::to_string(RunState::BuffMultValueFor(run->mBuffMult))});
-        if (!run->IsEndless())
-            entries.push_back({ModText::Tr("场景难度阶梯", "Scene difficulty ladder"), Choice(run->mLadder, ladder)});
+        entries.push_back({ModText::Tr("个人增益倍数", "Personal buff multiplier"),
+            "x" + std::to_string(run->PersonalPickMultiplier())});
+        if (!run->IsEndless()) {
+            if (run->mLadder == RunState::RUN_LADDER_STD && run->mRules.tier >= RunRules::HIGH)
+                entries.push_back({ModText::Tr("换场血量 / 出怪", "Scene HP / spawns"),
+                    run->mRules.tier == RunRules::HIGH ? "x1.5 / x1.33" : "x1.65 / x1.33"});
+            else
+                entries.push_back({ModText::Tr("场景难度阶梯", "Scene difficulty ladder"), Choice(run->mLadder, ladder)});
+        }
         entries.push_back({run->IsEndless() ? ModText::Tr("移速成长（每五关）", "Speed growth / 5 stages") :
             ModText::Tr("移速成长（每新场景）", "Speed growth / new scene"), Choice(run->mSpeedTier, speed)});
         entries.push_back({run->IsEndless() ? ModText::Tr("僵尸强化（每五关）", "Zombie buffs / 5 stages") :
@@ -77,7 +89,7 @@ public:
         if (run->IsEndless()) {
             entries.push_back({ModText::Tr("阶段主题", "Stage themes"),
                 Toggle(run->IsNewEndless() && (run->mEndlessOptions & 4))});
-            entries.push_back({ModText::Tr("阵容偏好", "Lineup preference"), Toggle(run->HasLineupPreference())});
+            entries.push_back({ModText::Tr("阵容偏好", "Lineup preference"), run->RandomBuffs() ? ModText::Tr("随机模式使用完整池","Random mode uses full pool") : Toggle(run->HasLineupPreference())});
         }
         return entries;
     }

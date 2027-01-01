@@ -17,17 +17,17 @@
 static const int kGapX = 12;
 static const int kBottomGapX = 20;
 
-static const int kRowCounts[RunOptionsDialog::RUN_OPTIONS_ROW_COUNT] = { 4, 3, 2, 2, 3, 3, 3, 3, 5, 3, 2, 2, 2, 2, 2, 2 };
-static const int kRowPages[RunOptionsDialog::RUN_OPTIONS_ROW_COUNT] = { 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, -1, -1, 4, 4, 4, 3 };
-static const int kRowSlots[RunOptionsDialog::RUN_OPTIONS_ROW_COUNT] = { 0, 1, 2, 0, 0, 1, 2, 0, 1, 2, 0, 0, 0, 1, 2, 1 };
+static const int kRowCounts[RunOptionsDialog::RUN_OPTIONS_ROW_COUNT] = { 4, 3, 3, 2, 3, 3, 3, 3, 5, 3, 2, 2, 2, 2, 2, 2, 2 };
+static const int kRowPages[RunOptionsDialog::RUN_OPTIONS_ROW_COUNT] = { 0, 0, 3, 3, 1, 1, 1, 2, 2, 2, -1, -1, 4, 4, 4, 3, 0 };
+static const int kRowSlots[RunOptionsDialog::RUN_OPTIONS_ROW_COUNT] = { 0, 1, 2, 0, 0, 1, 2, 0, 1, 2, 0, 0, 0, 1, 2, 1, 2 };
 
 static std::string SectionTitle(int page)
 {
 	const char* names[] = {
-		ModText::Tr("出怪设置", "Zombie settings"),
+		ModText::Tr("出怪与随机模式", "Spawns & random mode"),
 		ModText::Tr("成长与首领", "Growth and bosses"),
 		ModText::Tr("场景与强化", "Scenes and boosts"),
-		ModText::Tr("本机操作与终章", "Local controls & finale"),
+		ModText::Tr("操作与特殊敌人", "Controls & special enemies"),
         ModText::Tr("伤害统计", "Damage statistics")
 	};
 	return names[page];
@@ -77,7 +77,7 @@ static std::string MakePageText(int thePage)
 		+ std::to_string(RunOptionsDialog::RUN_OPTIONS_PAGE_COUNT) + ModText::Tr(" 页", "");
 }
 
-RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTempoSel, int theZombotanySel, int theSlideSel, int theBossSel, int theBuffMultSel, int theLadderSel, int theZombieBuffSel, int theSpeedSel, int theFirstWaveSel, bool theEndless, int theEndlessOptions)
+RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTempoSel, int theZombotanySel, int theSlideSel, int theBossSel, int theBuffMultSel, int theLadderSel, int theZombieBuffSel, int theSpeedSel, int theFirstWaveSel, bool theEndless, int theEndlessOptions, bool randomBuffs, int presetTier)
 	: LawnDialog(theApp, Dialogs::DIALOG_RUN_OPTIONS, true, _S(""), _S(""), _S(""), Dialog::BUTTONS_NONE)
 {
 	mTitle = theEndless ? ModText::Tr("无尽高级选项", "Endless options") : ModText::Tr("闯关高级选项", "Run options");
@@ -105,7 +105,7 @@ RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTemp
 	mZombotanySel = theZombotanySel;
 	if (mScaleSel < RunState::RUN_SCALE_HALF || mScaleSel > RunState::RUN_SCALE_QUAD) mScaleSel = RunState::RUN_SCALE_STD;
 	if (mTempoSel < RunState::RUN_TEMPO_FAST || mTempoSel > RunState::RUN_TEMPO_SLOW) mTempoSel = RunState::RUN_TEMPO_STD;
-	if (mZombotanySel != 0 && mZombotanySel != 1) mZombotanySel = 0;
+	if (mZombotanySel < 0 || mZombotanySel > 2) mZombotanySel = 0;
 	mSlideSel = theSlideSel;
 	if (mSlideSel != 0 && mSlideSel != 1) mSlideSel = 1;	// 非法档归开（同"默认开"口径）
 	mBossSel = theEndless ? (theEndlessOptions&3) : (theBossSel & 3);
@@ -146,6 +146,11 @@ RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTemp
 	mZombotanyCaption = ModText::Tr("植物僵尸", "ZomBotany");
 	mZombotanyLabels[0] = ModText::Tr("关闭", "Off");
 	mZombotanyLabels[1] = ModText::Tr("开启", "On");
+    mZombotanyLabels[2] = theEndless ? ModText::Tr("第6关起", "Level 6+") : ModText::Tr("夜晚起", "Night+");
+    mRandomSel = randomBuffs ? 1 : 0;
+    mRandomCaption = ModText::Tr("随机模式（自动抽取，正面增益数量 ×2）", "Random mode (auto-draw, positive buffs x2)");
+    mRandomLabels[0] = ModText::Tr("关闭", "Off");
+    mRandomLabels[1] = ModText::Tr("开启", "On");
 
 	mSlideCaption = ModText::Tr("滑动收阳光（本机所有模式）", "Slide-collect sun (all local modes)");
 	mSlideLabels[0] = ModText::Tr("关闭", "Off");
@@ -163,7 +168,7 @@ RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTemp
 
 	// 第六行「增益倍选」（2026-10-13 用户令，MOD_BUILD 43）：×1/×2/×3——每屏照旧三选一
 	// 拿 1 条，但发放的三选一屏数乘倍（拿到的总数翻倍，代价是连点更多屏）。
-	mBuffMultCaption = ModText::Tr("增益选择次数", "Number of buff picks");
+	mBuffMultCaption = ModText::Tr("个人增益基础倍数", "Base personal buff count");
 	mBuffMultLabels[0] = ModText::Tr("x1", "x1");
 	mBuffMultLabels[1] = ModText::Tr("x2", "x2");
 	mBuffMultLabels[2] = ModText::Tr("x3", "x3");
@@ -192,6 +197,12 @@ RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTemp
 	mLadderLabels[0] = ModText::Tr("x1", "x1");
 	mLadderLabels[1] = ModText::Tr("x1.2", "x1.2");
 	mLadderLabels[2] = ModText::Tr("x1.33", "x1.33");
+    if (presetTier == RunRules::HIGH || presetTier == RunRules::NIGHTMARE) {
+        mLadderLabels[2] = ModText::Tr("预设", "Preset");
+        mLadderCaption = presetTier == RunRules::HIGH ?
+            ModText::Tr("预设 血量×1.5 / 出怪×1.33", "HP x1.5 / Waves x1.33") :
+            ModText::Tr("预设 血量×1.65 / 出怪×1.33", "HP x1.65 / Waves x1.33");
+    }
 	mLadderLabels[3] = ModText::Tr("x1.5", "x1.5");
 	mLadderLabels[4] = ModText::Tr("x2", "x2");
 
@@ -208,30 +219,30 @@ RunOptionsDialog::RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTemp
 	const std::string* aLabelSets[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleLabels, mTempoLabels, mZombotanyLabels, mSlideLabels, mBossLabels, mBuffMultLabels,
 		mSpeedLabels, mZombieBuffLabels, mLadderLabels, mFirstWaveLabels, mThemeLabels, mFocusLabels,
-        mDamageScopeLabels, mDamageTotalLabels, mDamageBossLabels, mFinaleLabels
+        mDamageScopeLabels, mDamageTotalLabels, mDamageBossLabels, mFinaleLabels, mRandomLabels
 	};
 	ButtonWidget** aSlots[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleButtons, mTempoButtons, mZombotanyButtons, mSlideButtons, mBossButtons, mBuffMultButtons,
 		mSpeedButtons, mZombieBuffButtons, mLadderButtons, mFirstWaveButtons, mThemeButtons, mFocusButtons,
-        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons
+        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons, mRandomButtons
 	};
 	int* aWidthSets[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleWidths, mTempoWidths, mZombotanyWidths, mSlideWidths, mBossWidths, mBuffMultWidths,
 		mSpeedWidths, mZombieBuffWidths, mLadderWidths, mFirstWaveWidths, mThemeWidths, mFocusWidths,
-        mDamageScopeWidths, mDamageTotalWidths, mDamageBossWidths, mFinaleWidths
+        mDamageScopeWidths, mDamageTotalWidths, mDamageBossWidths, mFinaleWidths, mRandomWidths
 	};
 	static const int kRowIdBase[RUN_OPTIONS_ROW_COUNT] = {
 		RunOptionsDialog_Scale0, RunOptionsDialog_Tempo0, RunOptionsDialog_Zombotany0,
 		RunOptionsDialog_Slide0, RunOptionsDialog_Boss0, RunOptionsDialog_BuffMult0,
 		RunOptionsDialog_Speed0, RunOptionsDialog_ZombieBuff0, RunOptionsDialog_Ladder0, RunOptionsDialog_FirstWave0, RunOptionsDialog_Theme0, RunOptionsDialog_Focus0,
-        RunOptionsDialog_DamageScope0, RunOptionsDialog_DamageTotal0, RunOptionsDialog_DamageBoss0, RunOptionsDialog_Finale0
+        RunOptionsDialog_DamageScope0, RunOptionsDialog_DamageTotal0, RunOptionsDialog_DamageBoss0, RunOptionsDialog_Finale0, RunOptionsDialog_Random0
 	};
 	// 每行"选中槽位号"：多数行 = 值本身（枚举顺序 = 按钮顺序）；「场景难度」行例外
 	// （UI 顺序与枚举顺序不同，走 kLadderUiValues 映射）。
 	const int aSelIndex[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleSel, mTempoSel, mZombotanySel, mSlideSel, mBossSel, mBuffMultSel,
 		mSpeedSel, mZombieBuffSel, LadderUiIndex(mLadderSel), FirstWaveUiIndex(mFirstWaveSel), mThemeSel, mFocusSel,
-        mDamageScopeSel, mDamageTotalSel, mDamageBossSel, mFinaleSel
+        mDamageScopeSel, mDamageTotalSel, mDamageBossSel, mFinaleSel, mRandomSel
 	};
 	for (int aRow = 0; aRow < RUN_OPTIONS_ROW_COUNT; aRow++)
 	{
@@ -331,7 +342,7 @@ RunOptionsDialog::~RunOptionsDialog()
 	ButtonWidget** aSlots[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleButtons, mTempoButtons, mZombotanyButtons, mSlideButtons, mBossButtons, mBuffMultButtons,
 		mSpeedButtons, mZombieBuffButtons, mLadderButtons, mFirstWaveButtons, mThemeButtons, mFocusButtons,
-        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons
+        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons, mRandomButtons
 	};
 	for (int aRow = 0; aRow < RUN_OPTIONS_ROW_COUNT; aRow++)
 	{
@@ -356,12 +367,12 @@ void RunOptionsDialog::PlaceRows()
 	ButtonWidget** aSlots[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleButtons, mTempoButtons, mZombotanyButtons, mSlideButtons, mBossButtons, mBuffMultButtons,
 		mSpeedButtons, mZombieBuffButtons, mLadderButtons, mFirstWaveButtons, mThemeButtons, mFocusButtons,
-        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons
+        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons, mRandomButtons
 	};
 	int* aWidthSets[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleWidths, mTempoWidths, mZombotanyWidths, mSlideWidths, mBossWidths, mBuffMultWidths,
 		mSpeedWidths, mZombieBuffWidths, mLadderWidths, mFirstWaveWidths, mThemeWidths, mFocusWidths,
-        mDamageScopeWidths, mDamageTotalWidths, mDamageBossWidths, mFinaleWidths
+        mDamageScopeWidths, mDamageTotalWidths, mDamageBossWidths, mFinaleWidths, mRandomWidths
 	};
 
 	int aTitleTop = mContentInsets.mTop + mBackgroundInsets.mTop + DIALOG_HEADER_OFFSET;
@@ -427,7 +438,7 @@ void RunOptionsDialog::AddedToManager(WidgetManager* theWidgetManager)
 	ButtonWidget** aSlots[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleButtons, mTempoButtons, mZombotanyButtons, mSlideButtons, mBossButtons, mBuffMultButtons,
 		mSpeedButtons, mZombieBuffButtons, mLadderButtons, mFirstWaveButtons, mThemeButtons, mFocusButtons,
-        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons
+        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons, mRandomButtons
 	};
 	for (int aRow = 0; aRow < RUN_OPTIONS_ROW_COUNT; aRow++)
 	{
@@ -445,7 +456,7 @@ void RunOptionsDialog::RemovedFromManager(WidgetManager* theWidgetManager)
 	ButtonWidget** aSlots[RUN_OPTIONS_ROW_COUNT] = {
 		mScaleButtons, mTempoButtons, mZombotanyButtons, mSlideButtons, mBossButtons, mBuffMultButtons,
 		mSpeedButtons, mZombieBuffButtons, mLadderButtons, mFirstWaveButtons, mThemeButtons, mFocusButtons,
-        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons
+        mDamageScopeButtons, mDamageTotalButtons, mDamageBossButtons, mFinaleButtons, mRandomButtons
 	};
 	for (int aRow = 0; aRow < RUN_OPTIONS_ROW_COUNT; aRow++)
 	{
@@ -476,13 +487,15 @@ void RunOptionsDialog::Draw(Graphics* g)
 	const std::string* aCaptions[RUN_OPTIONS_ROW_COUNT] = {
 		&mScaleCaption, &mTempoCaption, &mZombotanyCaption, &mSlideCaption, &mBossCaption, &mBuffMultCaption,
 		&mSpeedCaption, &mZombieBuffCaption, &mLadderCaption, &mFirstWaveCaption, &mThemeCaption, &mFocusCaption,
-        &mDamageScopeCaption, &mDamageTotalCaption, &mDamageBossCaption, &mFinaleCaption
+        &mDamageScopeCaption, &mDamageTotalCaption, &mDamageBossCaption, &mFinaleCaption, &mRandomCaption
 	};
 	for (int aRow = 0; aRow < RUN_OPTIONS_ROW_COUNT; aRow++)
 	{
 		if (RowPage(aRow) != mPage) continue;
 		if (RowPage(aRow)<0) continue;	// 无尽档不摆（同 PlaceRows）
         std::string caption = *aCaptions[aRow];
+        if (aRow == 16)
+            caption += mRandomSel ? ModText::Tr(" · 已开启"," / On") : ModText::Tr(" · 已关闭"," / Off");
         if (aRow == 15 && !mFinaleButtons[0]->mDisabled)
             caption += mFinaleSel ? ModText::Tr(" · 已开启"," · On") : ModText::Tr(" · 已关闭"," · Off");
 		DrawRowCaption(g, aCaptionFont, caption, mCaptionYs[aRow], mWidth);
@@ -509,6 +522,12 @@ void RunOptionsDialog::ButtonPress(int theId)
 
 void RunOptionsDialog::ButtonDepress(int theId)
 {
+    if (theId == RunOptionsDialog_Random0 || theId == RunOptionsDialog_Random0 + 1) {
+        mRandomSel = theId - RunOptionsDialog_Random0;
+        for (int i = 0; i < 2; ++i) mRandomButtons[i]->mInverted = i == mRandomSel;
+        MarkDirty();
+        return;
+    }
     if (theId == RunOptionsDialog_Finale0 || theId == RunOptionsDialog_Finale0 + 1) {
         const auto* session = mApp->mOnlineSession;
         if (session && session->IsActive() && (!session->SupportsBossFinale() || session->mMatchMode >= 0)) return;
@@ -553,10 +572,10 @@ void RunOptionsDialog::ButtonDepress(int theId)
 		for (int i = 0; i < 3; i++) mTempoButtons[i]->mInverted = (i == mTempoSel);
 		return;
 	}
-	if (theId >= RunOptionsDialog_Zombotany0 && theId <= RunOptionsDialog_Zombotany0 + 1)
+	if (theId >= RunOptionsDialog_Zombotany0 && theId <= RunOptionsDialog_Zombotany0 + 2)
 	{
 		mZombotanySel = theId - RunOptionsDialog_Zombotany0;
-		for (int i = 0; i < 2; i++) mZombotanyButtons[i]->mInverted = (i == mZombotanySel);
+		for (int i = 0; i < 3; i++) mZombotanyButtons[i]->mInverted = (i == mZombotanySel);
 		return;
 	}
 	if (theId >= RunOptionsDialog_Slide0 && theId <= RunOptionsDialog_Slide0 + 1)
@@ -635,9 +654,9 @@ void RunOptionsDialog::ButtonDepress(int theId)
 
 int RunOptionsDialog::RowPage(int row) const {
     if(mShowLadderRow)return kRowPages[row];
-    static const int pages[]={0,0,0,3,1,2,1,1,-1,3,2,2,4,4,4,-1};return pages[row];
+    static const int pages[]={0,0,3,3,1,2,1,1,-1,3,2,2,4,4,4,-1,0};return pages[row];
 }
 int RunOptionsDialog::RowSlot(int row) const {
     if(mShowLadderRow)return kRowSlots[row];
-    static const int slots[]={0,1,2,1,0,0,1,2,0,0,1,2,0,1,2,1};return slots[row];
+    static const int slots[]={0,1,2,1,0,0,1,2,0,0,1,2,0,1,2,1,2};return slots[row];
 }

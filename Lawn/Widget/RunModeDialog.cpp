@@ -31,6 +31,37 @@ static const int kCardIcons[3] = { 19, 16, 18 };
 
 // （内联的 CjkStoneButton 类已提取到 CjkStoneButton.h，联机弹窗/面板/本弹窗共用一份。）
 
+#include "RunPresetText.h"
+
+void RunModeDialog::RefreshPresetCaption()
+{
+    const bool endless = mEndlessScene >= 0;
+    const RunRules::Options actual{mScaleSel, mTempoSel, mZombotanySel,
+        endless ? mEndlessOptions & 3 : mBossSel & 3, mLadderSel, mZombieBuffSel, mSpeedSel, mFirstWaveSel};
+    mDiffCaption = RunPresetText::Summary(mDiffSel, endless,
+        actual.Differences(RunRules::Defaults(mDiffSel, endless)) != 0, mRandomBuffs);
+    MarkDirty();
+}
+
+void RunModeDialog::ChoosePreset(int tier)
+{
+    if (!RunRules::Valid(tier)) return;
+    mDiffSel = tier;
+    const auto preset = RunRules::Defaults(tier, mEndlessScene >= 0);
+    mScaleSel = preset.scale;
+    mTempoSel = preset.tempo;
+    mZombotanySel = preset.plants;
+    mLadderSel = preset.ladder;
+    mZombieBuffSel = preset.boosts;
+    mSpeedSel = preset.speed;
+    mFirstWaveSel = preset.first;
+    if (mEndlessScene >= 0) mEndlessOptions = (mEndlessOptions & ~3) | preset.boss;
+    else mBossSel = (mBossSel & RunState::BOSS_FINALE) | preset.boss;
+    for (int i = 0; i < RunRules::COUNT; ++i)
+        mDiffButtons[i]->mInverted = (i + 1 == tier);
+    RefreshPresetCaption();
+}
+
 RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessScene) : LawnDialog(
 	theApp, Dialogs::DIALOG_ONLINE_START, true, _S(""), _S(""), _S(""), Dialog::BUTTONS_NONE)
 {
@@ -71,7 +102,7 @@ RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessSc
 	// 选中 = mInverted（CjkStoneButton::Draw 里 XOR 成按下态贴图）；点了只换选中、不关弹窗。
 	(void)theShowDiff;
 	mShowDiff = true;
-	mDiffSel = RunState::RUN_DIFF_STD;
+	mDiffSel = RunRules::STANDARD;
 	mScaleSel = RunState::RUN_SCALE_STD;
 	mTempoSel = RunState::RUN_TEMPO_STD;
 	mZombotanySel = 0;
@@ -84,31 +115,26 @@ RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessSc
 	mOptionsButton = nullptr;
 	mOptionsWidth = 0;
 	mDiffCaptionY = 0;
-	for (int i = 0; i < 3; i++) mDiffButtons[i] = nullptr;
+	for (int i = 0; i < RunRules::COUNT; i++) mDiffButtons[i] = nullptr;
 	if (mShowDiff)
 	{
-		mDiffCaption = ModText::Tr("全队出怪难度", "Team zombie difficulty");
-		mDiffLabels[0] = ModText::Tr("轻松 x0.5", "Easy x0.5");
-		mDiffLabels[1] = ModText::Tr("标准 x1", "Standard x1");
-		mDiffLabels[2] = ModText::Tr("高压 x2.0", "High x2.0");
-
-		// 三枚等宽（取最长标签量的），石门贴图平铺对宽度有整段要求（见 CjkStoneButtonWidth）。
-		// 量宽用按钮实际画标签的那档字号（CjkPointSize(CJK_BUTTON_LABEL_PX)），量画同一份。
-		int aLabelMax = 0;
-		for (int i = 0; i < 3; i++)
+		RefreshPresetCaption();
+        for (int i = 0; i < RunRules::COUNT; ++i) mDiffLabels[i] = RunPresetText::Name(i + 1);
+        int aLabelMax = 0;
+		for (int i = 0; i < RunRules::COUNT; i++)
 		{
 			int aWidth = CjkStoneButtonLabelWidth(mDiffLabels[i]);
 			if (aWidth > aLabelMax) aLabelMax = aWidth;
 		}
-		int aDiffWidth = CjkStoneButtonWidth(aLabelMax + 26, true);
-		for (int i = 0; i < 3; i++)
+		int aDiffWidth = CjkStoneButtonWidth(aLabelMax + 14, true);
+		for (int i = 0; i < RunRules::COUNT; i++)
 		{
 			mDiffWidths[i] = aDiffWidth;
 			CjkStoneButton* aButton = new CjkStoneButton(RunModeDialog_Diff0 + i, this);
 			aButton->SetLabel(mDiffLabels[i]);
 			aButton->mHasAlpha = true;
 			aButton->mHasTransparencies = true;
-			aButton->mInverted = (i == mDiffSel);	// 默认选中"标准"
+			aButton->mInverted = (i + 1 == mDiffSel);	// 默认选中"标准"
 			mDiffButtons[i] = aButton;
 		}
 
@@ -154,7 +180,7 @@ RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessSc
 		// 无尽变体没有卡片行（标题/环境名都比卡片行窄）：宽度改按最宽的一条横排兜底
 		// ——底行（高级选项… + 开始 + 取消）与难度行（三枚等宽）里取大的。
 		int aBottomW = mOptionsWidth + mStartWidth + mCancelWidth + 20 * 2;
-		int aDiffW = mDiffWidths[0] + mDiffWidths[1] + mDiffWidths[2] + 20 * 2;
+		int aDiffW = mDiffWidths[0] * RunRules::COUNT + 8 * 4;
 		int aMinW = (aBottomW > aDiffW ? aBottomW : aDiffW) + 16;
 		if (aMinW > anExtraX) anExtraX = aMinW;
 	}
@@ -172,7 +198,8 @@ RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessSc
 		anExtraY += ModText::LineHeight(ModText::GetFont(CjkPointSize(20), false)) + 6 + IMAGE_BUTTON_LEFT->mHeight + 8;
 	}
 
-	CalcSize(anExtraX, anExtraY);
+	anExtraX = std::max(anExtraX, mDiffWidths[0] * RunRules::COUNT + 48);
+    CalcSize(anExtraX, anExtraY);
 	mApp->CenterDialog(this, mWidth, mHeight);
 	mClip = false;
 }
@@ -180,7 +207,7 @@ RunModeDialog::RunModeDialog(LawnApp* theApp, bool theShowDiff, int theEndlessSc
 RunModeDialog::~RunModeDialog()
 {
 	for (int i = 0; i < 3; i++) delete mCardButtons[i];
-	for (int i = 0; i < 3; i++) delete mDiffButtons[i];
+	for (int i = 0; i < RunRules::COUNT; i++) delete mDiffButtons[i];
 	delete mCancelButton;
 	delete mStartButton;
 	delete mOptionsButton;
@@ -223,10 +250,10 @@ void RunModeDialog::Resize(int theX, int theY, int theWidth, int theHeight)
 		int aCaptionTop = aCardsY + aRowH + 34;
 		mDiffCaptionY = aCaptionTop;			// 同上：顶对齐
 		int aDiffY = aCaptionTop + ModText::LineHeight(aCaptionFont) + 6;
-		static const int aGapX = 20;
-		int aTotalW = mDiffWidths[0] + mDiffWidths[1] + mDiffWidths[2] + aGapX * 2;
+		static const int aGapX = 8;
+		int aTotalW = mDiffWidths[0] * RunRules::COUNT + aGapX * 4;
 		int aDiffX = (mWidth - aTotalW) / 2;
-		for (int i = 0; i < 3; i++)
+		for (int i = 0; i < RunRules::COUNT; i++)
 		{
 			mDiffButtons[i]->Resize(aDiffX, aDiffY, mDiffWidths[i], aButtonHeight);
 			aDiffX += mDiffWidths[i] + aGapX;
@@ -267,7 +294,7 @@ void RunModeDialog::AddedToManager(WidgetManager* theWidgetManager)
 	{
 		for (int i = 0; i < 3; i++) AddWidget(mCardButtons[i]);
 	}
-	for (int i = 0; i < 3; i++) if (mDiffButtons[i]) AddWidget(mDiffButtons[i]);
+	for (int i = 0; i < RunRules::COUNT; i++) if (mDiffButtons[i]) AddWidget(mDiffButtons[i]);
 	AddWidget(mCancelButton);
 	if (mStartButton) AddWidget(mStartButton);
 	if (mOptionsButton) AddWidget(mOptionsButton);
@@ -280,7 +307,7 @@ void RunModeDialog::RemovedFromManager(WidgetManager* theWidgetManager)
 	{
 		for (int i = 0; i < 3; i++) RemoveWidget(mCardButtons[i]);
 	}
-	for (int i = 0; i < 3; i++) if (mDiffButtons[i]) RemoveWidget(mDiffButtons[i]);
+	for (int i = 0; i < RunRules::COUNT; i++) if (mDiffButtons[i]) RemoveWidget(mDiffButtons[i]);
 	RemoveWidget(mCancelButton);
 	if (mStartButton) RemoveWidget(mStartButton);
 	if (mOptionsButton) RemoveWidget(mOptionsButton);
@@ -385,13 +412,12 @@ void RunModeDialog::ButtonDepress(int theId)
 	}
 	// 出怪难度三枚：只换选中（按下态贴图），不关弹窗、不出结果——难度由 LawnApp 在
 	// WaitForResult 之后读 mDiffSel 带走。
-	if (theId >= RunModeDialog_Diff0 && theId <= RunModeDialog_Diff2)
-	{
-		mDiffSel = theId - RunModeDialog_Diff0;
-		for (int i = 0; i < 3; i++) mDiffButtons[i]->mInverted = (i == mDiffSel);
-		return;
-	}
-	if (theId == Dialog::ID_NO)
+	if (theId >= RunModeDialog_Diff0 && theId <= RunModeDialog_Diff4)
+    {
+        ChoosePreset(theId - RunModeDialog_Diff0 + 1);
+        return;
+    }
+    if (theId == Dialog::ID_NO)
 	{
 		mResult = Dialog::ID_NO;	// 取消 = 关弹窗不开局（WaitForResult 自己收摊）
 		return;
@@ -401,7 +427,7 @@ void RunModeDialog::ButtonDepress(int theId)
 	// 无尽变体（mEndlessScene >= 0）把"无尽"告诉面板：「场景难度」行不摆（无尽不吃阶梯）。
 	if (theId == RunModeDialog_Options)
 	{
-		RunOptionsDialog* aDialog = new RunOptionsDialog(mApp, mScaleSel, mTempoSel, mZombotanySel, mApp->mSlideCollect ? 1 : 0, mBossSel, mBuffMultSel, mLadderSel, mZombieBuffSel, mSpeedSel, mFirstWaveSel, mEndlessScene >= 0, mEndlessOptions);
+		RunOptionsDialog* aDialog = new RunOptionsDialog(mApp, mScaleSel, mTempoSel, mZombotanySel, mApp->mSlideCollect ? 1 : 0, mBossSel, mBuffMultSel, mLadderSel, mZombieBuffSel, mSpeedSel, mFirstWaveSel, mEndlessScene >= 0, mEndlessOptions, mRandomBuffs, mDiffSel);
 		mApp->CenterDialog(aDialog, aDialog->mWidth, aDialog->mHeight);
 		mApp->AddDialog(Dialogs::DIALOG_RUN_OPTIONS, aDialog);
 		if (aDialog->WaitForResult() == RunOptionsDialog::RunOptionsDialog_OK)
@@ -416,6 +442,8 @@ void RunModeDialog::ButtonDepress(int theId)
 			mSpeedSel = aDialog->mSpeedSel;
 			mFirstWaveSel = aDialog->mFirstWaveSel;
             mEndlessOptions=aDialog->mEndlessOptions;
+            mRandomBuffs = aDialog->mRandomSel != 0;
+            RefreshPresetCaption();
 			// 滑动收阳光是本机即时设置（2026-10-10，不进联机载荷）：确定即落注册表并热改
 			// LawnApp 缓存，正在打的局当刻生效；取消不动。
 			if (mApp->mSlideCollect != (aDialog->mSlideSel != 0))

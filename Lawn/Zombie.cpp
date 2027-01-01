@@ -188,6 +188,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
     mHeartguardUsed = false;
     mMindControlled = false;
     mRunImitationForm = 0;
+    mFinaleRetreatMask = 0;
     mBlowingAway = false;
     mHasHead = true;
     mHasArm = true;
@@ -1040,7 +1041,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
 
     if (mApp->IsRunMode() && IsOnBoard())
     {
-        int aPermille = mApp->GetRunState()->GetDifficultyPermille();
+        int aPermille = mApp->GetRunState()->GetZombieHealthPermille();
         if (aPermille != 1000)
         {
             mBodyHealth = RunMath::ScaleHealth(mBodyHealth, aPermille);
@@ -2493,6 +2494,22 @@ void Zombie::UpdateZombieGargantuar()
         Reanimation* aBodyReanim = mApp->ReanimationGet(mBodyReanimID);
         if (mHasObject && RunSpeciesRuntime::CanThrow(this) && aBodyReanim->ShouldTriggerTimedEvent(0.74f))
         {
+            // Keep the original roll and landing square across pool-capacity retries.
+            if (mTargetRow >= 0 && mTargetRow <= (mBoard->StageHas6Rows() ? 4 : 3) &&
+                mTargetCol >= 0 && mTargetCol <= 2 && !mMindControlled &&
+                RunSpeciesEffects::Count(this, RunSpeciesRules::GIANT_RV)) {
+                if (!RunSpeciesRuntime::SpawnRV(mBoard, mTargetCol, mTargetRow,
+                    int(mPosX) - 65, (std::max)(120, int(mPosY) + 12), 0)) {
+                    RetryZombieSpawnEvent(aBodyReanim, 0.74f);
+                    return;
+                }
+                mHasObject = false;
+                RunSpeciesRuntime::SetFlags(this, RunSpeciesRuntime::Flags(this) | RunSpeciesRuntime::THROWN_USED);
+                ReanimShowPrefix("Zombie_imp", RENDER_GROUP_HIDDEN);
+                ReanimShowTrack("Zombie_gargantuar_whiterope", RENDER_GROUP_HIDDEN);
+                mApp->PlayFoley(FoleyType::FOLEY_SWING);
+                return;
+            }
             const bool aGiantChild = RunSpeciesRuntime::GiantReplacement(this);
             Zombie* aZombieImp = mBoard->AddZombie(aGiantChild ? ZombieType::ZOMBIE_GARGANTUAR : ZombieType::ZOMBIE_IMP, mFromWave);
             if (aZombieImp == nullptr)
@@ -2562,8 +2579,17 @@ void Zombie::UpdateZombieGargantuar()
     if (IsImmobilizied() || !mHasHead)
         return;
     
-    if (mHasObject && RunSpeciesRuntime::CanThrow(this) && mBodyHealth < mBodyMaxHealth / 2 && aThrowingDistance > 40.0f)
+    const bool earlyThrow = mHasObject && !mMindControlled && RunSpeciesEffects::Count(this, RunSpeciesRules::GIANT_RV);
+    const bool reached = earlyThrow ? int64_t(mBodyHealth) * 4 <= int64_t(mBodyMaxHealth) * 3
+                                    : mBodyHealth < mBodyMaxHealth / 2;
+    if (mHasObject && reached && aThrowingDistance > 40.0f && RunSpeciesRuntime::CanThrow(this))
     {
+        // Choose once at wind-up. The target fields survive a mid-throw save.
+        mTargetRow = mTargetCol = -1;
+        if (earlyThrow && Rand(10) == 0) {
+            mTargetRow = RandRangeInt(0, mBoard->StageHas6Rows() ? 4 : 3);
+            mTargetCol = RandRangeInt(0, 2);
+        }
         mZombiePhase = ZombiePhase::PHASE_GARGANTUAR_THROWING;
         PlayZombieReanim("anim_throw", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 20, 24.0f);
         return;
@@ -8844,21 +8870,24 @@ void Zombie::TakeBodyDamageImpl(int theDamage, unsigned int theDamageFlags, bool
             ApplyBossSmokeParticles(true);
         }
 
-        // Apply both local damage and accepted shared-health snapshots at the same thresholds.
-        if (mBoard->IsRunBossFinale() && mBodyHealth > 0 && !CanFinishBossDeath() &&
-            (mZombiePhase == PHASE_BOSS_HEAD_IDLE_BEFORE_SPIT ||
-             mZombiePhase == PHASE_BOSS_HEAD_IDLE_AFTER_SPIT || mZombiePhase == PHASE_BOSS_HEAD_SPIT))
+        // Local hits and shared HP updates share the same one-shot crossings. A single
+        // hit may spend several thresholds but can start at most one retreat.
+        if (mBoard->IsRunBossFinale() && mBodyHealth > 0 && !CanFinishBossDeath())
         {
+            const unsigned char previous = mFinaleRetreatMask;
             for (int fifths = 4; fifths >= 1; --fifths)
             {
-                const int threshold = mBodyMaxHealth * fifths / 5;
+                const int threshold = static_cast<int>(static_cast<int64_t>(mBodyMaxHealth) * fifths / 5);
                 if (aBodyHealthOrigin > threshold && mBodyHealth <= threshold)
-                {
-                    RemoveIceTrap();
-                    mZombiePhase = PHASE_BOSS_HEAD_LEAVE;
-                    PlayZombieReanim("anim_head_leave", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 12.0f);
-                    break;
-                }
+                    mFinaleRetreatMask |= 1u << (fifths - 1);
+            }
+            if (mFinaleRetreatMask != previous &&
+                (mZombiePhase == PHASE_BOSS_HEAD_IDLE_BEFORE_SPIT ||
+                 mZombiePhase == PHASE_BOSS_HEAD_IDLE_AFTER_SPIT || mZombiePhase == PHASE_BOSS_HEAD_SPIT))
+            {
+                RemoveIceTrap();
+                mZombiePhase = PHASE_BOSS_HEAD_LEAVE;
+                PlayZombieReanim("anim_head_leave", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 12.0f);
             }
         }
 
@@ -10934,17 +10963,7 @@ void Zombie::BossRVAttack()
 //0x534B90
 void Zombie::BossRVLanding()
 {
-    Plant* aPlant = nullptr;
-    while (mBoard->IteratePlants(aPlant))
-    {
-        if (aPlant->mRow >= mTargetRow && aPlant->mRow <= mTargetRow + 1 && aPlant->mPlantCol >= mTargetCol && aPlant->mPlantCol <= mTargetCol + 2)
-        {
-            aPlant->Squish();
-        }
-    }
-
-    mBoard->ShakeBoard(1, 2);
-    mApp->PlaySample(SOUND_RVTHROW);
+    RunSpeciesRuntime::LandRV(mBoard, mTargetCol, mTargetRow);
 
     mSummonCounter = 500;
     mBossHeadCounter = 5000;

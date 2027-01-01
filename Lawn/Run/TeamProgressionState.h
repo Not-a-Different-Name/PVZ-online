@@ -7,8 +7,9 @@
 // Domain state is independent of Board/Zombie's legacy save layout.
 namespace TeamProgression {
 constexpr uint64_t PLANTS=(uint64_t(1)<<49)-1;
-enum Buff : uint8_t { ARSENAL=0, RELIEF=1, FIRE=2, SUPPLY=3, FORTRESS=4, READINESS=5, RELAY=6, RESCUE=7, REPAIR=8, BORROW=9, GROUP_SUN=10, ICE_AID=11, FIRE_AID=12, ARMOR_AID=13, COUNTEROFFENSIVE=14, BUFFS=15 };
+enum Buff : uint8_t { ARSENAL=0, RELIEF=1, FIRE=2, SUPPLY=3, FORTRESS=4, READINESS=5, RELAY=6, RESCUE=7, REPAIR=8, BORROW=9, GROUP_SUN=10, ICE_AID=11, FIRE_AID=12, ARMOR_AID=13, COUNTEROFFENSIVE=14, FINAL_DUEL=15, BUFFS=16 };
 constexpr int PRE_COUNTEROFFENSIVE_BUFFS = COUNTEROFFENSIVE;
+constexpr int PRE_DUEL_BUFFS = FINAL_DUEL;
 inline int MaxStacks(int id){return id==ARSENAL||id>=RESCUE?1:3;}
 inline int ReliefSun(int stacks){return 200*std::min(3,stacks);}
 inline int RelaySun(int stacks){return stacks?125+25*std::min(3,stacks):90;}
@@ -84,9 +85,7 @@ struct Shared {
     bool Due(int level,int scene,int previousScene,bool endless)const {
         return level>=0&&level<60000&&votedLevel!=level&&(level==0||(endless?level%5==0:scene!=previousScene));
     }
-    bool Begin(int level,const std::vector<Member>& members,bool endless=false,uint32_t random=0) {
-        if(ballot.open || votedLevel==level)return false;
-        Ballot b;b.level=level;b.revision=++revision;
+    std::vector<uint8_t> Eligible(const std::vector<Member>& members, bool endless) const {
         bool useful=false;uint64_t combined=plants;
         for(const auto&m:members)combined|=m.plants;
         for(const auto&m:members)if((combined&~m.plants&PLANTS)!=0)useful=true;
@@ -94,6 +93,28 @@ struct Shared {
         for(int id=0;id<BUFFS;++id)if(stacks[id]<MaxStacks(id)&&
             (id!=ARSENAL||(!endless&&useful))&&
             (members.size()>1||(id!=ARSENAL&&id!=RELIEF&&id!=FIRE&&id!=RELAY&&id!=RESCUE&&id<REPAIR)))candidates.push_back(uint8_t(id));
+        return candidates;
+    }
+    // One shared award per stage, even on a host change. Each new draw
+    // sees the updated caps. Never produce an open ballot in random mode.
+    bool GrantRandom(int level, const std::vector<Member>& members, bool endless, uint32_t seed) {
+        if (ballot.open || votedLevel == level || members.size() < 2) return false;
+        for (int slot = 0; slot < 2; ++slot) {
+            const auto pool = Eligible(members, endless);
+            if (pool.empty()) break;
+            seed = seed * 1664525u + 1013904223u;
+            const auto index = size_t((uint64_t(seed) * pool.size()) >> 32);
+            ++stacks[pool[index]];
+        }
+        ballot = Ballot{};
+        votedLevel = level;
+        ++revision;
+        return true;
+    }
+    bool Begin(int level,const std::vector<Member>& members,bool endless=false,uint32_t random=0) {
+        if(ballot.open || votedLevel==level)return false;
+        Ballot b;b.level=level;b.revision=++revision;
+        auto candidates = Eligible(members, endless);
         // Select without replacement using a private RNG, never the battle RNG.
         auto next=[&](){random=random*1664525u+1013904223u;return random;};
         for(size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[next()%i]);
@@ -114,6 +135,7 @@ struct Shared {
 };
 struct State {
     Shared shared;
+    bool duelClaimed=false; // Local to this player, saved with the granted stacks.
     uint64_t player=0,serial=0;
     int localLevel=-1,reliefReceivedLevel=-1;
     uint32_t attempt=0,reliefReceivedAttempt=0;
@@ -189,10 +211,12 @@ inline bool ReadShared(Reader&r,Shared&s,bool legacy=false,int savedBuffs=BUFFS)
     return !b.open||(s.run&&s.authority&&b.Count()&&b.level>=0);
 }
 inline std::vector<unsigned char> Encode(const State&s) {
-    const bool newFields = s.supportSun || s.shared.stacks[COUNTEROFFENSIVE] ||
+    const bool duel = s.duelClaimed || s.shared.stacks[FINAL_DUEL] ||
+        std::find(s.shared.ballot.choices.begin(),s.shared.ballot.choices.end(),FINAL_DUEL)!=s.shared.ballot.choices.end();
+    const bool newFields = duel || s.supportSun || s.levelSupportSun || s.shared.stacks[COUNTEROFFENSIVE] ||
         std::find(s.shared.ballot.choices.begin(),s.shared.ballot.choices.end(),COUNTEROFFENSIVE)!=s.shared.ballot.choices.end();
-    Writer w;w.Put(newFields ? 0x34504d54 : 0x33504d54);
-    WriteShared(w,s.shared,newFields ? BUFFS : PRE_COUNTEROFFENSIVE_BUFFS);
+    Writer w;w.Put(duel ? 0x35504d54 : newFields ? 0x34504d54 : 0x33504d54);
+    WriteShared(w,s.shared,duel ? BUFFS : newFields ? PRE_DUEL_BUFFS : PRE_COUNTEROFFENSIVE_BUFFS);
     w.Put(s.player,8);w.Put(s.serial,8);
     w.Put(s.localLevel);w.Put(s.attempt);w.Put(s.reliefReceivedLevel);w.Put(s.reliefReceivedAttempt);w.Put(s.allow,1);
     w.Put(s.cooldown);w.Put(s.baselineSun);w.Put(s.baselineCooldown);w.Blob(s.baselinePackets);WriteStrike(w,s.outgoing);
@@ -205,11 +229,12 @@ inline std::vector<unsigned char> Encode(const State&s) {
     w.Put(s.aidPlants.size(),2);for(const auto&a:s.aidPlants){w.Put(a.plant);WriteStrike(w,a.strike);}
     w.Put(s.aidFreezes.size(),2);for(const auto&f:s.aidFreezes){w.Put(f.zombie);w.Put(f.armor,1);}
     if(newFields){w.Put(s.supportSun,8);w.Put(s.levelSupportSun,8);}
+    if(duel)w.Put(s.duelClaimed,1);
     return w.data;
 }
 inline bool Decode(const std::vector<unsigned char>&bytes,State&out) {
-    Reader r{bytes};State s;const auto version=r.Get();const bool legacy=version==0x31504d54;const bool newFields=version==0x34504d54;const bool extended=version==0x33504d54||newFields;
-    if((!legacy&&!extended&&version!=0x32504d54)||!ReadShared(r,s.shared,legacy,newFields?BUFFS:extended?PRE_COUNTEROFFENSIVE_BUFFS:8))return false;
+    Reader r{bytes};State s;const auto version=r.Get();const bool legacy=version==0x31504d54;const bool duel=version==0x35504d54;const bool newFields=duel||version==0x34504d54;const bool extended=version==0x33504d54||newFields;
+    if((!legacy&&!extended&&version!=0x32504d54)||!ReadShared(r,s.shared,legacy,duel?BUFFS:newFields?PRE_DUEL_BUFFS:extended?PRE_COUNTEROFFENSIVE_BUFFS:8))return false;
     s.player=r.Get(8);s.serial=r.Get(8);s.localLevel=int32_t(r.Get());s.attempt=r.Get();s.reliefReceivedLevel=int32_t(r.Get());s.reliefReceivedAttempt=r.Get();
     auto allow=r.Get(1);s.allow=allow!=0;s.cooldown=int32_t(r.Get());s.baselineSun=int32_t(r.Get());s.baselineCooldown=int32_t(r.Get());
     if(!r.Blob(s.baselinePackets,4096)||s.baselinePackets.size()%14||!ReadStrike(r,s.outgoing,extended))return false;
@@ -231,6 +256,11 @@ inline bool Decode(const std::vector<unsigned char>&bytes,State&out) {
     if(newFields){
         s.supportSun=r.Get(8);s.levelSupportSun=r.Get(8);
         if(s.levelSupportSun>s.supportSun||s.supportSun>static_cast<uint64_t>(INT64_MAX))return false;
+    }
+    if(duel) {
+        const auto claimed=r.Get(1);
+        if(claimed>1 || (claimed && !s.shared.stacks[FINAL_DUEL]))return false;
+        s.duelClaimed=claimed!=0;
     }
     if(s.suppliedLevel < -1||s.suppliedLevel>=60000||s.rescuedLevel < -1||s.rescuedLevel>=60000||s.restrictedSun<0)return false;
     if(!r.ok||r.at!=bytes.size()||allow>1||s.localLevel < -1||s.localLevel>=60000||

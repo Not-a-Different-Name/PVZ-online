@@ -315,6 +315,7 @@ enum Dialogs
     DIALOG_SERVER_SELECT,                      // @pvz-online: explicit relay node selection.
     DIALOG_MATCHMAKING,
     DIALOG_RUN_DIFFICULTY,
+    DIALOG_RELEASE_LINKS,
     NUM_DIALOGS
 };
 enum DebugTextMode
@@ -810,7 +811,8 @@ enum ProjectileType
     PROJECTILE_COBBIG = 11,  // 玉米加农炮
     PROJECTILE_BUTTER = 12,  // 黄油
     PROJECTILE_ZOMBIE_PEA = 13,  // 僵尸豌豆
-    NUM_PROJECTILES = 14
+    PROJECTILE_GIANT_RV = 14,
+    NUM_PROJECTILES = 15
 };
 enum ReanimationType : unsigned int {
     REANIM_NONE = (unsigned int)-1,

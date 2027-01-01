@@ -39,7 +39,7 @@ inline bool Decode(const uint8_t*bytes,int count,Message&out) {
         // Header, shared context, relief, ballot and the trailing zombie votes.
         constexpr int fixedBytes = 36 + 32 + 12 + 48 + 12 + 48 + 6 + RunSpeciesRules::COUNT + 3;
         const int savedBuffs = count - fixedBytes;
-        if (savedBuffs != TeamProgression::PRE_COUNTEROFFENSIVE_BUFFS && savedBuffs != TeamProgression::BUFFS) return false;
+        if (savedBuffs != TeamProgression::PRE_COUNTEROFFENSIVE_BUFFS && savedBuffs != TeamProgression::PRE_DUEL_BUFFS && savedBuffs != TeamProgression::BUFFS) return false;
         if(!TeamProgression::ReadShared(r,m.shared,false,savedBuffs)||m.shared.run!=m.run)return false;
         for(auto&n:m.zombieStacks)n=uint8_t(r.Get(1));m.zombieVoted=uint16_t(r.Get(2));m.zombieRounds=uint8_t(r.Get(1));if(m.zombieRounds>2)return false;}
     else if(m.op==VOTE)m.choice=int8_t(r.Get(1));

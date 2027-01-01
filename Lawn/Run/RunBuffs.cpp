@@ -287,7 +287,7 @@ static const RunPlantUpgradeDef gRunPlantUpgradeDefs[RUN_PLANT_UPGRADE_COUNT] =
 	{ SeedType::SEED_MELONPULT,    "Melon Barrage", "瓜幕","每次多发 1 个西瓜\n（每层）",       "Fires 1 extra melon per volley\n(per stack)",        0.00f, 0, false, RUN_UPGRADE_KIND_EFFECT, 2 },
 	{ SeedType::SEED_GATLINGPEA,   "Overclock", "超频",    "攻击间隔 ×0.5",                     "Attack interval ×0.5",                               -0.50f, 1, false, RUN_UPGRADE_KIND_RHYTHM, 1 }, // @pvz-online: 基础射速强化降为一星，为机制词条留出高星定位。
 	{ SeedType::SEED_TWINSUNFLOWER, "Twin Bloom", "绽放",  "每轮固定多产 2 阳光\n（每层）",       "2 extra sun every cycle\n(per stack)",               0.00f, 2, false, RUN_UPGRADE_KIND_EFFECT, 2 },
-	{ SeedType::SEED_GLOOMSHROOM,  "Gloom", "幽环",        "光环范围 +1 格",                    "Aura radius +1 tile",                                0.00f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+	{ SeedType::SEED_GLOOMSHROOM,  "Gloom", "幽环",        "光环扩大1格\n外圈仅造成原伤害的\n60%",                    "Aura radius +1 tile\nThe outer ring deals 60% damage",                                0.00f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
 	{ SeedType::SEED_CATTAIL,      "Quick Claw", "快爪",   "每层额外发射1枚追踪针\n优先不同目标，不足时补打主目标", "Extra needle/stack; prefer new foes\nFallback: primary target",                     0.00f, 2, false, RUN_UPGRADE_KIND_EFFECT, 2 },
 	{ SeedType::SEED_WINTERMELON, "Arctic Burst", "极寒爆裂", "命中3×3区域每名敌人均受80伤害\n保留冰缓，不分摊溅射", "80 damage to each foe in 3x3\nChills; no shared splash cap", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
 	{ SeedType::SEED_GOLD_MAGNET,  "Gilded Pull", "镀金",  "吸取间隔逐层 ×0.8\n（每层）",       "Recharge interval ×0.8/stack",                       -0.20f, 3, true, RUN_UPGRADE_KIND_EFFECT, 2 },
@@ -374,11 +374,7 @@ static const RunPlantUpgradeDef gRunPlantBuff2Defs[RUN_PLANT_BUFF2_COUNT] =
 	{ SeedType::SEED_MARIGOLD, "Reroll Fund", "重摇基金", "存活60秒过关获1张重摇券，每关1张，最多持有2张", "Survive 60 sec to earn 1 reroll voucher on clear; hold up to 2", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
 	// @pvz-online: append the new choice so existing checkpoint IDs stay stable.
 	{ SeedType::SEED_SCAREDYSHROOM, "Heart-Eroding Spores", "蚀心孢子", "命中额外造成当前本体生命5%伤害\n额外伤害最高5000，对Boss生效", "Hits add 5% of current body HP\nBonus capped at 5000; works on bosses", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
-	// @pvz-online: 「emotional damage」（2026-10-15 用户定案）：孤高条件型——周围 8 格
-	//（3×3 减自身）无植物时伤害 ×5 + 每次命中回 4% 最大生命（2026-10-17 加强；即时判定，见 Plant.cpp
-	// GloomIsLonely/DoRowAreaDamage/Fire 挂点）。中英同名按用户原话；3★ 质变口径
-	//（忧郁菇本是阵眼光环植物，「周围全空」是反常态 build-around 条件）。
-	{ SeedType::SEED_GLOOMSHROOM, "emotional damage", "emotional damage", "周围 8 格没有其他植物时：伤害 ×5\n忽略花盆、荷叶；每次命中回复 4% 最大生命", "x5 damage with no other plants in the 8 surrounding tiles\nIgnores pots and lily pads; each hit heals 4% max HP", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
+	{ SeedType::SEED_GLOOMSHROOM, "Jiahao-shroom", "嘉豪菇", "花盆和荷叶不算邻居\n孤立时戴上路障\n每击回4%最大生命\n伤害×4", "When alone, deal 4x damage and heal 4% HP per hit\nIgnore pots and lily pads", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
 	// @pvz-online: 「Nut Bowling」（2026-10-15 用户定案）：费用变 0、冷却 3 秒，种下的坚果
 	// 变成保龄球滚撞（1800 直伤/400 盾/900 具，连杀掉币保留；屋顶可用，滚动按行判定）。
 	// 质变口径 3★ cap1；与老表「耐砸」、扩展表「荆棘之壁」互斥（RunChoiceBlockedByCounterpart）。
@@ -418,6 +414,9 @@ static const RunPlantUpgradeDef gRunPlantBuff2Defs[RUN_PLANT_BUFF2_COUNT] =
     { SEED_IMITATER, "Free Imitation", "零费模仿", "模仿者的种植花费变为0。与整列模仿互斥。", "Imitater costs 0 sun to plant. Mutually exclusive with Column Imitation.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
     { SEED_IMITATER, "Column Imitation", "整列模仿", "模仿者花费翻倍，种下时在同列可种的格子各种一株。与零费模仿互斥。", "Imitater costs twice as much and plants in each eligible tile in its column. Mutually exclusive with Free Imitation.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
     { SEED_IMITATER, "Complete Imitation", "全能模仿", "复制株获得该植物所有可用专属词条，未抽到的按一层。冲突形态在战前选定。", "The copy gains every available exclusive trait with at least one stack. Choose between conflicting forms before battle.", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
+    { SEED_NONE, "Vertical Bowling", "纵向保龄球", "保龄球沿种植列\n上下往返 10 秒。\n爆炸球可反复引爆", "Balls roll up and down their column for 10s.\nExplosive balls can detonate repeatedly", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 2 },
+    { SEED_PEASHOOTER, "Crowd Peas", "越战越勇", "发射时同行每有\n1只敌方僵尸\n豌豆大小和伤害\n各+15%", "At launch, +15% pea size and damage per foe in this lane", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
+    { SEED_TALLNUT, "Tower Slam", "泰山压顶", "冷却减半，血量降至\n75%时体型翻倍\n跃起砸击3×3格\n伤害等于剩余生命\n砸后退场", "Half recharge\nGrow 2x at 75% HP\nHit a 3x3 area for\nremaining HP,\nthen vanish", 0.0f, 1, false, RUN_UPGRADE_KIND_EFFECT, 3 },
 };
 
 const RunPlantUpgradeDef& GetRunPlantBuff2Def(int theIndex)
@@ -502,6 +501,12 @@ bool RunPlantBuff2InPool(int theIndex)
 
 const char* GetRunChoiceName(int theId)
 {
+    const int extras = int(RUN_BUFF_COUNT) + int(RUN_PLANT_UPGRADE_COUNT);
+    if (theId == extras + RUN_BUFF2_EMO_DAMAGE || theId == extras + RUN_BUFF2_CROWD_PEA ||
+        theId == extras + RUN_BUFF2_TALLNUT_SLAM || theId == extras + RUN_BUFF2_TALLNUT_VITALITY ||
+        theId == int(RUN_BUFF_COUNT) + int(RUN_UPGRADE_TALLNUT) ||
+        theId == int(RUN_BUFF_COUNT) + int(RUN_UPGRADE_GLOOMSHROOM))
+        return GetRunChoiceDisplayName(theId);
 	if (theId >= RUN_BUFF_COUNT + RUN_PLANT_UPGRADE_COUNT) return GetRunPlantBuff2Def(theId - RUN_BUFF_COUNT - RUN_PLANT_UPGRADE_COUNT).mName;
 	if (theId >= RUN_BUFF_COUNT) return GetRunPlantUpgradeDef(theId - RUN_BUFF_COUNT).mName;
 	return GetRunBuffDef(theId).mName;
@@ -563,7 +568,7 @@ const char* GetRunChoiceDesc(int theId)
 	{
 		sCappedDesc += ", up to ";
 		sCappedDesc += std::to_string(aMaxStacks);
-		sCappedDesc += " stacks";
+		sCappedDesc += aMaxStacks == 1 ? " stack" : " stacks";
 	}
 	return sCappedDesc.c_str();
 }

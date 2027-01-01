@@ -10,6 +10,7 @@ package main
 
 import (
 	"math/rand"
+	"pvzrelay/internal/releasewire"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,6 +121,7 @@ func (r *Room) broadcast(s *Server, except *Conn, frame []byte) {
 }
 
 type Server struct {
+	releases            atomic.Pointer[releasewire.Document]
 	matching            matchCoordinator
 	observerBusy        atomic.Bool
 	observerMemory      atomic.Int64

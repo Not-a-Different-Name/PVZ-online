@@ -30,18 +30,23 @@ public:
 		RunModeDialog_Mode0 = 100,	// 与 RunPickDialog 的选卡同段：避开 Dialog::ID_YES/NO（1000+）
 		RunModeDialog_Mode1,
 		RunModeDialog_Mode2,
-		RunModeDialog_Diff0 = 110,	// 出怪难度三档（值同 RunState::RUN_DIFF_EASY/STD/HIGH 的顺序）
+		RunModeDialog_Diff0 = 110,	// 难度预设五档
 		RunModeDialog_Diff1,
 		RunModeDialog_Diff2,
+        RunModeDialog_Diff3,
+        RunModeDialog_Diff4,
 		RunModeDialog_Options = 115,	// 「高级选项…」按钮（MOD_BUILD 35）：开 RunOptionsDialog
 		RunModeDialog_Start = 120	// 无尽变体的「开始」（MOD_BUILD 37）
 	};
 
 	ButtonWidget*		mCardButtons[3];	// 三张模式卡（隐形占位收点击，画在 Dialog::Draw 里）；无尽变体不收、不画
-	ButtonWidget*		mDiffButtons[3];	// 出怪难度三枚（mShowDiff 为假时全 nullptr）；选中 = mInverted
+	ButtonWidget*		mDiffButtons[5];	// 难度预设五枚（mShowDiff 为假时全 nullptr）；选中 = mInverted
 	bool				mShowDiff;			// 联机主机（或无尽变体）才有难度行与「高级选项…」
 	int					mEndlessScene;		// >= 0 = 无尽变体（锁定的场景 0..4）；-1 = 普通选模式页
-	int					mDiffSel;			// 选中的难度档（值 = RunState::RUN_DIFF_*）：LawnApp 在 WaitForResult 之后读
+	int					mDiffSel;
+    bool mRandomBuffs = false;
+    void ChoosePreset(int tier);
+    void RefreshPresetCaption();
 	// 高级选项值（批 C 起）：由弹出的 RunOptionsDialog 回填（取消不改），LawnApp 在
 	// WaitForResult 之后与 mDiffSel 一起读走、传进 StartRun。
 	int					mScaleSel;			// RunState::RUN_SCALE_*（默认标准）
@@ -60,12 +65,12 @@ public:
 	int					mCancelWidth;		// 构造时按标签量好（石材贴图整段），Resize 直接用
 	int					mStartWidth;
 	int					mOptionsWidth;
-	int					mDiffWidths[3];		// 三枚难度按钮的宽度（等宽，取最长标签量好）
+	int					mDiffWidths[5];		// 五枚难度按钮的宽度（等宽，取最长标签量好）
 	int					mDiffCaptionY;		// "出怪难度"一行的顶部（ModText 顶对齐口径）
 	std::string			mTitle;				// UTF-8 原样（绘制走 ModText::WideFromUtf8）
 	std::string			mCardNames[3];		// 卡上名字（UTF-8 原样）
 	std::string			mSceneLine;			// 无尽变体锁定的环境名（UTF-8 原样，摆在三卡原位）
-	std::string			mDiffLabels[3];		// 难度按钮标签（UTF-8 原样）
+	std::string			mDiffLabels[5];		// 难度按钮标签（UTF-8 原样）
 	std::string			mDiffCaption;		// 难度行的小标题（UTF-8 原样）
 	int					mTitleY;			// 标题顶部（ModText 顶对齐口径）
 	int					mSceneY;			// 环境名一行顶部（无尽变体）

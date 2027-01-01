@@ -1,40 +1,71 @@
-"""Small public-API example. Runs a new local game in CLI's isolated data root."""
+"""Play the opening with the bundled CLI. Defaults to a temporary profile."""
 import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
-home=Path(__file__).resolve().parent
-entry=[str(home/'pvz-cli.exe')] if (home/'pvz-cli.exe').exists() else [sys.executable,str(home/'pvz-cli.py')]
-if len(sys.argv)>1:
-    entry+=['--data-root',sys.argv[1]]
-with subprocess.Popen(entry,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding='utf-8') as game:
-    ready=json.loads(game.stdout.readline())
-    if not ready.get('ok'):
-        raise RuntimeError(ready)
-    def call(cmd,**fields):
-        game.stdin.write(json.dumps(dict(cmd=cmd,**fields))+'\n');game.stdin.flush()
-        response=json.loads(game.stdout.readline())
-        if not response.get('ok'):raise RuntimeError(response.get('error'))
-        return response['state']
-    # This is a demonstration of control, not a winning strategy.
-    state=call('new_run',mode=0)
-    for _ in range(60):
-        if state['choice']:
-            state=call('choice',index=0)
-        elif state['run'] and (state['run']['plant_picks'] or state['run']['buff_picks']):
-            state=call('step',frames=5)
-        else:break
-    state=call('step',frames=1500)
-    if state['board'] and state['scene']==3:
-        sunflower=next((p for p in state['board']['packets'] if p['seed']==1),None)
-        if sunflower and sunflower['active'] and sunflower['cost']<=state['board']['sun']:
-            state=call('plant',slot=sunflower['slot'],row=0,col=0)
-        for _ in range(20):
-            state=call('step',frames=100)
-            if state['board']:
-                for coin in state['board']['coins']:
-                    state=call('collect',coin_id=coin['id'])
-    call('save')
-    print(json.dumps({'sun':state['board']['sun'] if state['board'] else None,'tick':state['tick']},ensure_ascii=False))
-    call('quit')
+
+def play(data_root):
+    exe = Path(__file__).resolve().parent / "pvz-cli.exe"
+    with subprocess.Popen([str(exe), "--data-root", str(data_root)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as game:
+        def receive():
+            line = game.stdout.readline()
+            if not line:
+                raise RuntimeError("CLI closed before responding")
+            result = json.loads(line)
+            if not result["ok"]:
+                raise RuntimeError(result.get("error"))
+            return result["state"]
+
+        def call(cmd, **fields):
+            game.stdin.write(json.dumps(dict(cmd=cmd, **fields)) + "\n")
+            game.stdin.flush()
+            return receive()
+
+        ready = receive()
+        assert ready["build"] == 124
+        state = call("new_run", mode=2, tier=4, random_buffs=True)
+        for _ in range(140):
+            choice, picker = state["choice"], state["chooser"]
+            if choice:
+                item = next(x for x in choice["items"] if x["id"] not in (-1, 65535))
+                state = call("act", action="choice", choice_id=choice["choice_id"], index=item["index"])
+            elif picker and picker["interactive"] and not picker["in_flight"]:
+                if picker["selected"] == picker["required"]:
+                    state = call("start")
+                else:
+                    card = next(x for x in picker["available"] if x["state"] == 3)
+                    state = call("seed", seed=card["seed"])
+            elif state["scene"] == 3 and not state["dialogs"]:
+                break
+            else:
+                state = call("step", frames=30 if picker else 100)
+        else:
+            raise RuntimeError("opening still pending, check the current dialog")
+        board = state["board"]
+        sunflower = next((c for c in board["packets"] if c["seed"] == 1), None)
+        if sunflower and sunflower["active"] and sunflower["cost"] <= board["sun"]:
+            state = call("act", action="plant", board_id=board["board_id"],
+                         slot=sunflower["slot"], row=2, col=0)
+        state = call("advance", frames=1500, events=7)
+        for coin in state["board"]["coins"]:
+            if any(item["id"] == coin["id"] for item in state["board"]["coins"]):
+                state = call("collect", coin_id=coin["id"])
+        call("save")
+        call("screenshot")
+        print(json.dumps({"build": state["build"], "tier": state["run"]["tier"],
+                          "random": state["run"]["random_buffs"], "tick": state["tick"],
+                          "plants": len(state["board"]["plants"]), "sun": state["board"]["sun"]}))
+        call("quit")
+        if game.wait(timeout=20):
+            raise RuntimeError("CLI failed to shut down")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        play(Path(sys.argv[1]).resolve())
+    else:
+        with TemporaryDirectory(prefix="pvz-cli-example-") as root:
+            play(root)

@@ -271,7 +271,7 @@ enum RunPlantBuff2Id
 	RUN_BUFF2_CACTUS_SLOW,
 	RUN_BUFF2_REROLL_FUND,
 	RUN_BUFF2_HEART_SPORE,	// 胆小菇：当前本体生命5%，额外伤害最高5000，2星1层。
-	RUN_BUFF2_EMO_DAMAGE,	// 忧郁菇：emotional damage——周围 8 格无植物时伤害 ×5、每次命中回 4% 最大生命（cap1，3★；2026-10-15 用户定案，中英同名）
+	RUN_BUFF2_EMO_DAMAGE,  // 嘉豪菇，保留原存档 ID。孤立时伤害 ×4，每次命中回复最大生命的 4%。
 	RUN_BUFF2_NUT_BOWLING,	// 坚果墙：保龄球——费用变 0、冷却 3 秒，种下的坚果变保龄球滚撞击杀（cap1，3★；2026-10-15 用户定案，与「耐砸」/「荆棘之壁」互斥）
 	// @pvz-online: append-only; do not shift existing checkpoint IDs.
 	RUN_BUFF2_HUNT, // 猫尾草：追猎，3星1层
@@ -308,6 +308,9 @@ enum RunPlantBuff2Id
 	RUN_BUFF2_IMITATER_FREE,
 	RUN_BUFF2_IMITATER_COLUMN,
 	RUN_BUFF2_IMITATER_ALL,
+	RUN_BUFF2_VERTICAL_BOWLING,
+    RUN_BUFF2_CROWD_PEA,
+    RUN_BUFF2_TALLNUT_SLAM,
 	RUN_PLANT_BUFF2_COUNT
 };
 

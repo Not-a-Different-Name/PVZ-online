@@ -4,6 +4,7 @@
 #include "StoreScreen.h"
 #include "../ZenGarden.h"
 #include "GameSelector.h"
+#include "ReleaseDialog.h"
 #include "OnlineUiDraw.h"
 #include "../../LawnApp.h"
 #include "Almanac.h"
@@ -477,6 +478,7 @@ GameSelector::GameSelector(LawnApp* theApp)
 	if (auto* selector = mApp->ReanimationTryToGet(mSelectorReanimID))
 		selector->AssignRenderGroupToTrack("woodsign3", RENDER_GROUP_HIDDEN);
 	this->AddWidget(mOverlayWidget);
+    ReleaseUi::AddMenuButton(this,mApp);
 
 	TodHesitationTrace("gameselectorinit");
 }

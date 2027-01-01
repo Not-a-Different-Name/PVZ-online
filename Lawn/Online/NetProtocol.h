@@ -214,9 +214,14 @@ const uint16_t	PROTOCOL_VERSION	= 1;
 // Build73: Football boss bites for 60; Ravenous retains normal growth.
 // Build75: lily pads and flower pots can share a tile in either planting order.
 // Build77: butter coating DOT, percentage Scorched Earth and Jalapeno Embers.
-const uint16_t	MOD_BUILD			= 120; // Team plant damage and support sun statistics.
+const uint16_t	MOD_BUILD			= 124; // Tall-nut slam and independent scene HP scaling.
 // @pvz-online: Build61 splits control buffs; all peers need the new nine-stack snapshot.
 const int ZOMBIE_BUFF_COUNT = RunZombieBuffRules::COUNT;
+// START has a fixed 56-byte relay envelope. Its final stack byte packs two
+// one-stack traits. Votes, team snapshots and saved games keep separate IDs.
+constexpr int START_LEVEL_BYTES = 36 + RunSpeciesRules::PRE_GIANT_RV_COUNT;
+static_assert(RunSpeciesRules::ELITE_WAVES + 1 == RunSpeciesRules::PRE_GIANT_RV_COUNT &&
+    RunSpeciesRules::GIANT_RV + 1 == ZOMBIE_BUFF_COUNT, "Update START trait packing");
 
 const uint16_t	DEFAULT_PORT		= 27777;
 
@@ -927,7 +932,9 @@ inline int EncodeStartLevel(uint8_t* theBuffer, int theCapacity, const MsgStartL
 	aWriter.U8(theMsg.mRunSpeedTier);
 	aWriter.U8(theMsg.mRunFirstWave);
     aWriter.U8(theMsg.mRunEndlessOptions);
-	for (int i = 0; i < ZOMBIE_BUFF_COUNT; i++) aWriter.U8(theMsg.mZombieStacks[i]);
+	for (int i = 0; i < RunSpeciesRules::ELITE_WAVES; i++) aWriter.U8(theMsg.mZombieStacks[i]);
+    aWriter.U8((theMsg.mZombieStacks[RunSpeciesRules::ELITE_WAVES] ? 1 : 0) |
+               (theMsg.mZombieStacks[RunSpeciesRules::GIANT_RV] ? 2 : 0));
     aWriter.U32(theMsg.mReadyEpoch);
     aWriter.U8(theMsg.mIsRun ? theMsg.mRunCrowdRule : CrowdRules::LEGACY);
 	return aWriter.Overflowed() ? -1 : aWriter.Size();
@@ -958,10 +965,14 @@ inline bool DecodeStartLevel(const uint8_t* theData, int theSize, MsgStartLevel&
 	theMsg.mRunFirstWave = aReader.U8();
     theMsg.mRunEndlessOptions = aReader.U8();
     if(!EndlessRules::Valid(theMsg.mRunEndlessOptions))return false;
-	for (int i = 0; i < ZOMBIE_BUFF_COUNT; i++) theMsg.mZombieStacks[i] = aReader.U8();
+	for (int i = 0; i < RunSpeciesRules::ELITE_WAVES; i++) theMsg.mZombieStacks[i] = aReader.U8();
+    const uint8_t traits = aReader.U8();
+    if (traits > 3) return false;
+    theMsg.mZombieStacks[RunSpeciesRules::ELITE_WAVES] = traits & 1;
+    theMsg.mZombieStacks[RunSpeciesRules::GIANT_RV] = traits >> 1;
     theMsg.mReadyEpoch = aReader.U32();
     theMsg.mRunCrowdRule = aReader.U8();
-    if (theSize != 36 + ZOMBIE_BUFF_COUNT || !CrowdRules::Valid(theMsg.mRunCrowdRule) ||
+    if (theSize != START_LEVEL_BYTES || !CrowdRules::Valid(theMsg.mRunCrowdRule) ||
         (!theMsg.mIsRun && theMsg.mRunCrowdRule != CrowdRules::LEGACY)) return false;
 	return !aReader.Overflowed();
 }

@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const relayRelease = "2026-11-19-mod118-finale1"
+const relayRelease = "2026-12-29-release-links1"
 const defaultAdminAddress = "127.0.0.1:27778"
 const connectionLimit = 512
 const roomLimit = 256

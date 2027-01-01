@@ -164,6 +164,8 @@ func readBoundedFile(path string, limit int) ([]byte, error) {
 func (s *Server) startSampling(configPath string) {
 	s.ops.once.Do(func() {
 		s.ops.stop = make(chan struct{})
+		refreshLinks := s.watchReleases(configPath)
+		refreshLinks(time.Now())
 		go func() {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
@@ -171,6 +173,7 @@ func (s *Server) startSampling(configPath string) {
 			for {
 				select {
 				case now := <-ticker.C:
+					refreshLinks(now)
 					if configPath != "" {
 						// Poll only bounded files. Catalog may be atomically replaced independently
 						// of the config, so both paths participate in the change fingerprint.

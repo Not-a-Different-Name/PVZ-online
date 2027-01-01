@@ -122,6 +122,7 @@ public:
     float                           mAltitude;                                  //+0x84
     bool                            mHitUmbrella;                               //+0x88
     unsigned char mRunImitationForm = 0;
+    unsigned char mFinaleRetreatMask = 0; // Four HP thresholds, in the existing padding before mZombieRect.
     Rect                            mZombieRect;                                //+0x8C
     Rect                            mZombieAttackRect;                          //+0x9C
     int                             mChilledCounter;                            //+0xAC

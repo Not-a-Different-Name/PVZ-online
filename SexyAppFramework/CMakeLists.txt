@@ -78,6 +78,8 @@ set(Lawn__Online__Online_Source
     "../Lawn/Online/ObserverDirectLink.cpp"
     "../Lawn/Online/NetSession.cpp"
     "../Lawn/Online/RelayCatalog.cpp"
+    "../Lawn/Online/ReleaseLinks.cpp"
+    "../Lawn/Widget/ReleaseDialog.cpp"
     "../third_party/ed25519/src/fe.c"
     "../third_party/ed25519/src/ge.c"
     "../third_party/ed25519/src/sc.c"

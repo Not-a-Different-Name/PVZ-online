@@ -80,12 +80,17 @@ void LawnApp::ApplyAdmissionOffer(int targetIndex) {
     const auto& offer=mOnlineSession->mAdmissionOffer;
     if(!mOnlineSession->HasAdmissionOffer(targetIndex) || offer.player!=mOnlineSession->mCoopToken || offer.level!=uint32_t(targetIndex) || !offer.run)return;
     auto& state=mRunState->mAdmission;
+    const auto personalPicksBefore = [&](int level) {
+        const int normal = Admission::PicksBefore(level, RunState::BuffMultValueFor(mRunState->mBuffMult),
+            mRunState->EndlessBossPeriod());
+        return normal * (mRunState->RandomBuffs() ? 2 : 1);
+    };
     if(state.run==offer.run && state.player==offer.player && !mOnlineSession->mEndlessNeedsAdmission) {
         if(state.phase==Admission::NONE){state.phase=Admission::PLAYED;state.joined=0;mAdmissionDirty=true;}
         int previous=mRunState->mLevelIndex;
         if(targetIndex>previous) {
-            int delta=Admission::PicksBefore(targetIndex,RunState::BuffMultValueFor(mRunState->mBuffMult),mRunState->EndlessBossPeriod())-
-                Admission::PicksBefore(previous,RunState::BuffMultValueFor(mRunState->mBuffMult),mRunState->EndlessBossPeriod());
+            int delta=personalPicksBefore(targetIndex)-
+                personalPicksBefore(previous);
             mRunState->mPendingBuffPicks+=std::max(0,delta);
             mRunState->mLevelIndex=targetIndex;mRunState->mCatchUpLevel=-1;
             if(state.Pending())state.phase=Admission::PICKS;
@@ -98,7 +103,7 @@ void LawnApp::ApplyAdmissionOffer(int targetIndex) {
     state.joined=int(offer.joined);state.totalBudget=state.budget=int(offer.budget);state.phase=Admission::PICKS;
     mRunState->mLevelIndex=targetIndex;mRunState->mCatchUpLevel=-1;
     mRunState->mPendingPlantPicks=0;
-    mRunState->mPendingBuffPicks=Admission::PicksBefore(targetIndex,RunState::BuffMultValueFor(mRunState->mBuffMult),mRunState->EndlessBossPeriod());
+    mRunState->mPendingBuffPicks=personalPicksBefore(targetIndex);
     mRunState->mChoicesRolled=false;mRunState->mPickCounter=0;
     // Candidate generation is fixed for this player's admission, including across process restarts.
     mRunState->mPickSalt=uint32_t(offer.run)^uint32_t(offer.player)^uint32_t(offer.player>>32);
@@ -112,8 +117,8 @@ void LawnApp::SendAdmissionStart(uint8_t seat) {
     mOnlineSession->mEndlessStartRun=run->mAdmission.run;
     mOnlineSession->SendStartLevel((uint8_t)GAMEMODE_ADVENTURE,(uint32_t)run->GetLevel(),run->GetLevelSeed(),
         true,run->mRunSeed,(uint16_t)run->mLevelIndex,seat,(uint8_t)run->mMode,(uint8_t)run->mDiff,
-        (uint8_t)run->mScale,(uint8_t)run->mTempo,(uint8_t)run->mZombotany,(uint8_t)run->mEndlessScene,(uint8_t)run->mBossFlag,
-        (uint8_t)run->mBuffMult,(uint8_t)run->mLadder,(uint8_t)run->mZombieBuffMode,run->mZombieBuffStacks,
+        (uint8_t)run->mScale,(uint8_t)run->mTempo,(uint8_t)run->PlantOptionByte(),(uint8_t)run->mEndlessScene,(uint8_t)run->mBossFlag,
+        (uint8_t)run->BuffOptionByte(),(uint8_t)run->mLadder,(uint8_t)run->mZombieBuffMode,run->mZombieBuffStacks,
         (uint8_t)run->mSpeedTier,(uint8_t)run->mFirstWave,(uint8_t)run->mEndlessOptions,(uint8_t)run->mCrowdRule);
 }
 
@@ -195,6 +200,7 @@ void LawnApp::UpdateEndlessAdmission() {
     if(session.mEndlessNeedsAdmission)return;
     auto& state=run->mAdmission;
     if(state.phase==Admission::PICKS && !run->HasPendingPick()) {state.phase=Admission::DECK;state.fast=false;mAdmissionDirty=true;}
+    if (run->RandomBuffs() && state.phase == Admission::PICKS && !run->IsPlantPick()) state.fast = true;
     if(state.fast && state.phase==Admission::PICKS && !mAdmissionDirty) {
         for(int i=0;i<32 && run->HasPendingPick();++i) {
             if(!run->ChoicesRolled())run->RollChoices();

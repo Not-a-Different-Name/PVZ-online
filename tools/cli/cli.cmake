@@ -1,4 +1,4 @@
-# Configure a separate MOD110 native build with
+# Configure a separate Windows native build with
 # -DCMAKE_PROJECT_INCLUDE=/absolute/path/to/tools/cli/cli.cmake
 # Keep the original framework, resources and dependencies; replace only its entry.
 if(CMAKE_VERSION VERSION_LESS 3.19)
@@ -10,7 +10,7 @@ endif()
 set_property(GLOBAL PROPERTY PVZ_CLI_ADAPTER_SOURCE "${CMAKE_CURRENT_LIST_DIR}/engine.cpp")
 function(pvz_cli_attach)
     if(NOT TARGET LawnProject)
-        message(FATAL_ERROR "This adapter requires the MOD110 LawnProject target")
+        message(FATAL_ERROR "This adapter requires the PC LawnProject target")
     endif()
     get_target_property(pvz_cli_sources LawnProject SOURCES)
     list(FILTER pvz_cli_sources EXCLUDE REGEX "(^|[/\\\\])main[.]cpp$")

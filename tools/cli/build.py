@@ -1,47 +1,51 @@
-"""Build the MOD110 adapter against verified R1 objects plus the retry-sun fix."""
+"""Build a separate Win32 Release target using the active PC game sources."""
+import argparse
 from pathlib import Path
-import hashlib
-import json
+import os
 import subprocess
-import shutil
-import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SNAPSHOT = ROOT / "work/releases/six-player-ui-r1-mod110-20261102-124111"
-BUILD = SNAPSHOT / "build/pc-x86"
-PC = SNAPSHOT / "re-plants-vs-zombies"
-OUT = ROOT / "work/cli-mod110-20261103/build"
-OUT.mkdir(parents=True, exist_ok=True)
-hash_file = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 
-# Never silently combine different game revisions with cached production objects.
-changed = []
-for p in PC.rglob("*"):
-    if p.is_file() and p.suffix.lower() in {".cpp", ".h", ".inl"}:
-        active = ROOT / "re-plants-vs-zombies" / p.relative_to(PC)
-        if not active.is_file() or hash_file(active) != hash_file(p):
-            changed.append(p.relative_to(PC).as_posix())
-assert sorted(changed) == ["Lawn/TeamPlay.cpp", "LawnApp.cpp"], changed
-fix = json.loads((ROOT / "work/retry-sun-20261102/SOURCE.json").read_text(encoding="utf-8"))
-print("Verified source differences:", changed)
-commands = json.loads((BUILD / "compile_commands.json").read_text())
-objects = [BUILD / e["output"] for e in commands if "LawnProject.dir" in e.get("output", "") and Path(e["file"]).name not in {"main.cpp", "TeamPlay.cpp", "LawnApp.cpp"}]
-assert objects and all(p.is_file() for p in objects)
-libraries = list((BUILD / "vendor-build").rglob("*.lib"))
-system = [name + ".lib" for name in ("winmm ws2_32 kernel32 user32 gdi32 winspool shell32 ole32 oleaut32 uuid comdlg32 advapi32 psapi").split()]
-common = ["/nologo", "/std:c++latest", "/EHsc", "/utf-8", "/MD", "/DNDEBUG", "/DRELEASEFINAL", "/I" + str(PC), "/I" + str(PC / "SexyAppFramework")]
-team = common + ["/c", str(ROOT / "re-plants-vs-zombies/Lawn/TeamPlay.cpp"), "/Fo" + str(OUT / "team.obj")]
-lawn = common + ["/c", "/O2", "/Zi", str(ROOT / "re-plants-vs-zombies/LawnApp.cpp"), "/Fo" + str(OUT / "lawn.obj")]
-entry = common + [str(HERE / "engine.cpp"), "/Fo" + str(OUT / "entry.obj"), "/Fe" + str(OUT / "pvz-cli-engine.exe")]
-entry += [str(p) for p in objects + [OUT / "team.obj", OUT / "lawn.obj"] + libraries] + system
-for name, args in [("team", team), ("lawn", lawn), ("entry", entry)]:
-    (OUT / (name + ".rsp")).write_text("\n".join('"' + arg + '"' for arg in args), encoding="utf-8")
-(OUT / "build.cmd").write_text('@echo off\ncall "C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise\\VC\\Auxiliary\\Build\\vcvarsall.bat" x86 >nul\ncl @"' + str(OUT / "team.rsp") + '"\nif errorlevel 1 exit /b 1\ncl @"'+str(OUT/'lawn.rsp')+'"\nif errorlevel 1 exit /b 1\ncl @"' + str(OUT / "entry.rsp") + '" /link /SUBSYSTEM:CONSOLE /DEBUG /MAP:"' + str(OUT / 'pvz-cli-engine.map') + '"\n', encoding="utf-8")
-with (OUT / "build.log").open("w") as log:
-    result = subprocess.run(["cmd", "/c", str(OUT / "build.cmd")], stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
-if result.returncode:
-    print((OUT / "build.log").read_text(errors="replace")[-6000:])
-    raise SystemExit(result.returncode)
-(OUT / "SOURCE.json").write_text(json.dumps({"build": 110, "base": str(SNAPSHOT), "baseAggregateSha256": "06f04c5a97d141be917e661a9a2f452c0d6f7dff658b2bfe61b9555f7ac9719c", "activeSourceDifferences": changed, "teamSha256": hash_file(ROOT / "re-plants-vs-zombies/Lawn/TeamPlay.cpp"), "lawnAppSha256": hash_file(ROOT / "re-plants-vs-zombies/LawnApp.cpp"), "cliSourceSha256": hash_file(HERE / "engine.cpp"), "exeSha256": hash_file(OUT / "pvz-cli-engine.exe"), "buildType": "native CLI entry + current TeamPlay/LawnApp recompiled, remaining R1 production objects relinked"}, indent=2), encoding="utf-8")
-print(OUT / "pvz-cli-engine.exe")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=6)
+    args = parser.parse_args()
+    out = args.build_dir.resolve()
+    if not 1 <= args.jobs <= 64:
+        parser.error("--jobs must be in 1..64")
+    out.mkdir(exist_ok=True, parents=True)
+    cache = out / "CMakeCache.txt"
+    if cache.exists() and not any(
+        line.startswith("CMAKE_PROJECT_INCLUDE:") and Path(line.split("=", 1)[1]).resolve() == HERE/"cli.cmake"
+        for line in cache.read_text(encoding="utf8").splitlines()
+    ):
+        parser.error("select a dedicated CLI build directory")
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    location = subprocess.check_output([vswhere, "-latest", "-products", "*", "-requires",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "Microsoft.VisualStudio.Component.VC.CMake.Project",
+        "-property", "installationPath", "-utf8"], encoding="utf8").strip()
+    if not location:
+        parser.error("Visual Studio x86 build tools and CMake are required")
+    vc = Path(location)/"VC/Auxiliary/Build/vcvarsall.bat"
+    cm = Path(location)/"Common7/IDE/CommonExtensions/Microsoft/CMake"
+    env = dict(os.environ, CLI_SRC=str(ROOT/"re-plants-vs-zombies"), CLI_INCLUDE=(HERE/"cli.cmake").as_posix(),
+               CLI_VC=str(vc), CLI_CMAKE=str(cm))
+    commands = [
+        "@echo off", 'call "%CLI_VC%" x64_x86 >nul || exit /b 1',
+        r'set "PATH=%CLI_CMAKE%\Ninja;%PATH%"',
+        r'"%CLI_CMAKE%\CMake\bin\cmake.exe" -S "%CLI_SRC%" -B . -G Ninja -DCMAKE_PROJECT_INCLUDE="%CLI_INCLUDE%" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || exit /b 1',
+        rf'"%CLI_CMAKE%\CMake\bin\cmake.exe" --build . --target LawnProject --parallel {args.jobs}',
+        "exit /b %errorlevel%"]
+    (out/"build-cli.cmd").write_text("\n".join(commands)+"\n", encoding="ascii")
+    subprocess.run(["cmd.exe", "/d", "/c", "build-cli.cmd"], cwd=out, env=env, check=True)
+    exe = out/"pvz-cli-engine.exe"
+    if not exe.is_file():
+        raise RuntimeError("native CLI executable is missing")
+    print(exe)
+
+
+if __name__ == "__main__":
+    main()

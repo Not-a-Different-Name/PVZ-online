@@ -94,3 +94,50 @@ go build -o relay-catalog ./cmd/relay-catalog
 每秒采样、每 5 秒保留一条，固定最多 120 条（约 10 分钟），无需打开网页才开始记录。`/status` 返回当前 JSON，`/history` 返回趋势，`/healthz` 只代表管理 HTTP 存活。网页新增配置修订/错误、清单修订/数量/过期提示、停接状态、应用预算与最近一分钟异常；CPU 100% 为一核，累计计数重启清零。
 
 单节点 256 房、512 连接不等于可流畅承载这么多人。3 Mbps 的实战瓶颈主要取决于每房事件量、重传及其他流量。增加服务器只增加可选容量，不会自动搬走旧房；程序重启、机器故障会丢失内存房间。新增监测为有界内存和单采样循环，未承诺阿里云上的最终人数，需要上线后按真实趋势校准。
+
+## 游戏更新与网盘链接
+
+客户端在主菜单和选项的帮助页提供「游戏更新」。第一次接入这个功能需要发布新客户端。接入后，玩家不登录、不加入房间也可以刷新。主菜单空闲时每五分钟刷新，打开窗口或点击「重新获取」会立即发起查询。入口保留 [GitHub 最新发布页](https://github.com/Not-a-Different-Name/PVZ-online/releases/latest)。游戏只打开下载页，由玩家选择是否安装。
+
+### 首次切换
+
+两台游戏中继已于 2026 年 12 月 29 日北京时间 18:23 逐服备份并切换至 `2026-12-29-release-links1`，第 1 版清单已通过公网验签。后续只换下载信息时跳过程序切换。保留现有端口、服务单元、`-config` 参数和节点清单。程序内置签名首版，首次运行不需修改 operations.json。启动前如有旧的 release-links.bin，先用本批公钥核对版本和内容。首版清单于 2027 年 12 月 29 日 00 时 UTC 到期，届时应提前发布更高修订。过期时游戏仅提供重试和 GitHub 备用入口。
+
+### 同步更新 GitHub
+
+每次发布新版或更换网盘链接，都要在同一批次核对双服清单、[GitHub 主仓库](https://github.com/Not-a-Different-Name/PVZ-online) 和 [安卓独立仓库](https://github.com/Not-a-Different-Name/PVZ-online-android)。游戏内「GitHub 备用下载」固定打开[主仓库最新正式版](https://github.com/Not-a-Different-Name/PVZ-online/releases/latest)。维护人员负责同步公开页面，服务器换链不会自动修改 GitHub。
+
+| 场景 | 双服清单 | GitHub 同步内容 |
+| --- | --- | --- |
+| 只换网盘、提取码或备用镜像 | 增加修订号，保留对应版本与 build，重新签名并逐服替换 | 更新两库 README 和对应 Release 说明中实际展示的下载信息，逐个清除失效地址。核对原附件与校验值，保留原标签、附件和 Latest |
+| 发布新版完整包 | 使用实发版本、MOD 编号、文件名及对应平台的分享链接 | 主仓库同步 Windows 源码分支 pvz-online 和安卓分支 android-port，安卓独立库同步 android-port。发布对应新标签、双端完整包、更新说明和 SHA-256 校验文件，更新两库首页与开发分支的下载指引 |
+| 撤回错误链接 | 用更高修订重新签发最后可用的地址 | 同批恢复受影响的 README 和发布说明，重新核对主仓库备用入口与安卓独立库 |
+
+1. 先核对下载项对应的实际版本和文件。包名相似时用 SHA-256 核对，不能仅凭显示版本认定两个包相同。若 GitHub 当前备用版本不同，应明确标出各自版本和联机兼容要求。
+2. 正式发布沿用项目的构建与发布流程。准备好可用的公开下载页及完整附件，核对提交、标签、文件名和校验值，匿名下载复核后再将新正式版设为 Latest。仅换地址时不重发包。不可公开私钥、服务器登录信息或玩家档案。
+3. 逐服换链并用下方核对工具验签。再从主仓库 Latest、安卓独立库、README 和游戏更新页检查 PC 与 Android 分流，核对网盘文件名和公开提取码，确认备用下载可用。若某处仍指向失效链接，记为待同步，修复后再验收。
+4. 在交接中记录双服修订号、核对时间、两个 GitHub 发布页、提交或标签、文件校验值及尚未完成的项目。只完成中继程序升级时单独记载，不能据此标记 GitHub 已发布。
+
+### 后续换链
+
+1. 在维护机复制 `internal/releasewire/release-links.json` 作为工作稿。使用双服当前最高修订加一，调整 `expiresUTC`。只换网盘时保持 `version` 和 `build` 不变。没有确认公开包的 MOD 编号时，将 build 留为 0。notes 会显示在下载页，建议控制在两行内。
+2. 下载项按平台各填一至三个。platform 用 pc 或 android，filename 用完整文件名。url 只填 HTTPS 分享直链，支持 pan.quark.cn、pan.baidu.com、www.123pan.com 的 /s/ 分享。code 填独立提取码，没有则留空。多个镜像按清单顺序切换。
+3. 在维护机当前 Windows 账户下从 server/relay 执行下列命令。签名脚本使用 Python 的 cryptography 库。私钥由 Windows DPAPI 保护，位于维护机的 `%LOCALAPPDATA%\PvZOnline\keys\release-v1.dpapi`。不复制到工作区、服务器、安装包或仓库。不要重复运行初始化。换机需保留原账户签名能力，或通过新版客户端和中继另行更换公钥。
+
+```powershell
+python -X utf8 internal/releasewire/sign.py release-next.json release-links.bin
+python -X utf8 internal/releasewire/probe.py --local release-links.bin
+```
+
+4. 通过既有运维通道将同一份已签名文件分发到两台中继。先在各自 `operations.json` 所在目录写入临时文件并确认服务用户可读，再在同一文件系统内原子改名为 `release-links.bin`。中继每秒检查一次，失效、截断、降版或相同修订内容不一致时继续使用原有效清单。无需重启服务。需要撤回时以更高修订重新发布原内容。
+5. 等待一个检查周期后执行核对。默认访问两台游戏端口，逐份验签并对照本地文件。两服一致后，再按「同步更新 GitHub」检查公开入口。
+
+```powershell
+python -X utf8 internal/releasewire/probe.py --expect release-links.bin
+```
+
+### 接口边界
+
+查询为独立短连接，消息类型 0xF030，载荷为小端 16 位版本号 1。回应 0xF031，头部依次为四个小端 16 位整数，分别表示版本、从零开始的分块序号、分块总数与数据长度。每块最多 240 字节，总计不超过 4096 字节。清单携带独立标识、修订号、到期时间、可选 MOD 编号、显示文本、平台镜像和 Ed25519 签名。房间协议、节点目录及管理端口均不承担写入操作。
+
+双端缓存放在各自的 `userdata/release-links.cache`。缓存重新验签后才读取，有效期届满即停用网盘按钮。客户端并发请求两服，以最高有效修订为准，不用旧修订覆盖较新缓存。维护时保留初始公钥与已签名首版材料。发布源码冻结须包含两个客户端的 ReleaseBootstrap.inc 以及中继 internal/releasewire 里的 public.hex、initial.hex。

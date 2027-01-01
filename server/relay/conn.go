@@ -209,6 +209,8 @@ func (s *Server) handle(c *Conn, typ uint16, payload []byte) {
 			s.handleFlowProgress(c, payload)
 		case msgCliFlowStart:
 			s.handleFlowStart(c, payload)
+		case msgCliReleaseLinks:
+			s.handleReleaseLinks(c, payload)
 		case msgCliNodeCatalog:
 			s.handleNodeCatalog(c, payload)
 		case msgCliNodeInfo:

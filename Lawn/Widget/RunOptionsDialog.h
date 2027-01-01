@@ -50,14 +50,15 @@ public:
         RunOptionsDialog_DamageTotal0 = 270,
         RunOptionsDialog_DamageBoss0 = 280,
 		RunOptionsDialog_Finale0 = 290,
-        RUN_OPTIONS_ROW_COUNT = 16,
+        RunOptionsDialog_Random0 = 300,
+        RUN_OPTIONS_ROW_COUNT = 17,
 		RUN_OPTIONS_ROWS_PER_PAGE = 3,
 		RUN_OPTIONS_PAGE_COUNT = 5
 	};
 
 	ButtonWidget*	mScaleButtons[4];
 	ButtonWidget*	mTempoButtons[3];
-	ButtonWidget*	mZombotanyButtons[2];
+	ButtonWidget*	mZombotanyButtons[3];
 	ButtonWidget*	mSlideButtons[2];
 	ButtonWidget*	mBossButtons[3];
 	ButtonWidget*	mBuffMultButtons[3];
@@ -85,6 +86,10 @@ public:
     std::string mDamageScopeLabels[2], mDamageTotalLabels[2], mDamageBossLabels[2];
     std::string mDamageScopeCaption, mDamageTotalCaption, mDamageBossCaption;
     int mFinaleSel;
+    int mRandomSel;
+    ButtonWidget* mRandomButtons[2];
+    int mRandomWidths[2];
+    std::string mRandomLabels[2], mRandomCaption;
     ButtonWidget* mFinaleButtons[2];
     int mFinaleWidths[2];
     std::string mFinaleLabels[2], mFinaleCaption;
@@ -108,7 +113,7 @@ public:
 	int				mPageTextW;
 	int				mScaleWidths[4];	// 各行按钮等宽（取最长标签量好）
 	int				mTempoWidths[3];
-	int				mZombotanyWidths[2];
+	int				mZombotanyWidths[3];
 	int				mSlideWidths[2];
 	int				mBossWidths[3];
 	int				mBuffMultWidths[3];
@@ -131,7 +136,7 @@ public:
 	std::string		mLadderCaption;
 	std::string		mScaleLabels[4];
 	std::string		mTempoLabels[3];
-	std::string		mZombotanyLabels[2];
+	std::string		mZombotanyLabels[3];
 	std::string		mSlideLabels[2];
 	std::string		mBossLabels[3];
 	std::string		mBuffMultLabels[3];
@@ -141,7 +146,7 @@ public:
 	std::string		mLadderLabels[5];
 
 public:
-	RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTempoSel, int theZombotanySel, int theSlideSel, int theBossSel, int theBuffMultSel, int theLadderSel, int theZombieBuffSel, int theSpeedSel, int theFirstWaveSel, bool theEndless, int theEndlessOptions=141);
+	RunOptionsDialog(LawnApp* theApp, int theScaleSel, int theTempoSel, int theZombotanySel, int theSlideSel, int theBossSel, int theBuffMultSel, int theLadderSel, int theZombieBuffSel, int theSpeedSel, int theFirstWaveSel, bool theEndless, int theEndlessOptions=141, bool randomBuffs=false, int presetTier=0);
 	virtual ~RunOptionsDialog();
 
 	virtual void		Draw(Graphics* g);

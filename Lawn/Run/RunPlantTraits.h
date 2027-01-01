@@ -55,8 +55,8 @@ inline bool RollingBowling(const LawnApp* app, SeedType seed)
 }
 inline bool ImitatedBowling(const LawnApp* app, SeedType seed)
 {
-    return AllBowling(app, seed) ||
-        (RunImitation::form && RunImitation::seed == seed && RollingBowling(app, seed));
+    // Even ordinary copies need the target's rolling animation at placement.
+    return RollingBowling(app, seed);
 }
 inline float CattailFactor(int streak)
 {

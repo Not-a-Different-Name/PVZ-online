@@ -1,0 +1,21 @@
+{
+  "revision": 1,
+  "expiresUTC": "2027-12-29T00:00:00Z",
+  "build": 0,
+  "version": "v0.8.1 修复版",
+  "notes": "PC 和安卓修复版已提供下载，请按设备选择对应压缩包。",
+  "downloads": [
+    {
+      "platform": "pc",
+      "filename": "PvZ联机肉鸽v0.8.1修复-PC.zip",
+      "url": "https://pan.quark.cn/s/e174e2bed0c9",
+      "code": ""
+    },
+    {
+      "platform": "android",
+      "filename": "PvZ联机肉鸽v0.8.1修复-Android.zip",
+      "url": "https://pan.quark.cn/s/3027f590cc48",
+      "code": ""
+    }
+  ]
+}

@@ -482,9 +482,16 @@ template<class IO> void Fields(IO& io,RunState& v){
  io.template Scalar<uint32_t>(v.mMowerUsedRows);
  io.template Scalar<int32_t>(v.mScale);
  io.template Scalar<int32_t>(v.mTempo);
- io.template Scalar<int32_t>(v.mZombotany);
+ int32_t plants = io.reading ? 0 : v.PlantOptionByte();
+ int32_t buffs = io.reading ? 0 : v.BuffOptionByte();
+ io.template Scalar<int32_t>(plants);
  io.template Scalar<int32_t>(v.mBossFlag);
- io.template Scalar<int32_t>(v.mBuffMult);
+ io.template Scalar<int32_t>(buffs);
+ if (io.reading) {
+     if (!RunRules::Decode(plants, buffs, v.mRules)) { io.ok = false; return; }
+     v.mZombotany = plants & 3;
+     v.mBuffMult = buffs & 3;
+ }
  io.template Scalar<int32_t>(v.mLadder);
  io.template Scalar<int32_t>(v.mSpeedTier);
  io.template Scalar<int32_t>(v.mFirstWave);

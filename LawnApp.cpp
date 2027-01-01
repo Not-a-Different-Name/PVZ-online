@@ -1544,9 +1544,9 @@ void LawnApp::UpdateOnlineEvents()
 					(uint32_t)mRunState->GetLevel(), mRunState->GetLevelSeed(),
 					true, mRunState->mRunSeed, (uint16_t)mRunState->mLevelIndex,
 					NetProto::SEAT_UNSET, (uint8_t)mRunState->mMode, (uint8_t)mRunState->mDiff,
-					(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->mZombotany,
+					(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->PlantOptionByte(),
 					(uint8_t)mRunState->mEndlessScene, (uint8_t)mRunState->mBossFlag,
-					(uint8_t)mRunState->mBuffMult, (uint8_t)mRunState->mLadder,
+					(uint8_t)mRunState->BuffOptionByte(), (uint8_t)mRunState->mLadder,
 					(uint8_t)mRunState->mZombieBuffMode, mRunState->mZombieBuffStacks, (uint8_t)mRunState->mSpeedTier, (uint8_t)mRunState->mFirstWave, (uint8_t)mRunState->mEndlessOptions, (uint8_t)mRunState->mCrowdRule);
 			}
 			break;
@@ -1624,9 +1624,9 @@ void LawnApp::UpdateOnlineEvents()
 					(uint32_t)mRunState->GetLevel(), mRunState->GetLevelSeed(),
 					true, mRunState->mRunSeed, (uint16_t)mRunState->mLevelIndex,
 					anEvent.mSeat, (uint8_t)mRunState->mMode, (uint8_t)mRunState->mDiff,
-					(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->mZombotany,
+					(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->PlantOptionByte(),
 					(uint8_t)mRunState->mEndlessScene, (uint8_t)mRunState->mBossFlag,
-					(uint8_t)mRunState->mBuffMult, (uint8_t)mRunState->mLadder,
+					(uint8_t)mRunState->BuffOptionByte(), (uint8_t)mRunState->mLadder,
 					(uint8_t)mRunState->mZombieBuffMode, mRunState->mZombieBuffStacks, (uint8_t)mRunState->mSpeedTier, (uint8_t)mRunState->mFirstWave, (uint8_t)mRunState->mEndlessOptions, (uint8_t)mRunState->mCrowdRule);
 			}
 			break;
@@ -1871,9 +1871,9 @@ void LawnApp::RetryOnlineLevel()
 		mOnlineSession->SendStartLevel((uint8_t)GameMode::GAMEMODE_ADVENTURE, (uint32_t)aRunLevel, aRunSeed,
 			true, mRunState->mRunSeed, (uint16_t)mRunState->mLevelIndex,
 			NetProto::SEAT_UNSET, (uint8_t)mRunState->mMode, (uint8_t)mRunState->mDiff,
-			(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->mZombotany,
+			(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->PlantOptionByte(),
 			(uint8_t)mRunState->mEndlessScene, (uint8_t)mRunState->mBossFlag,
-			(uint8_t)mRunState->mBuffMult, (uint8_t)mRunState->mLadder,
+			(uint8_t)mRunState->BuffOptionByte(), (uint8_t)mRunState->mLadder,
 			(uint8_t)mRunState->mZombieBuffMode, mRunState->mZombieBuffStacks, (uint8_t)mRunState->mSpeedTier, (uint8_t)mRunState->mFirstWave, (uint8_t)mRunState->mEndlessOptions, (uint8_t)mRunState->mCrowdRule);
 		return;
 	}
@@ -2069,9 +2069,9 @@ void LawnApp::UpdateAdventureRequest()
 			TodTrace("endless: the setup dialog was cancelled, no run starts");
 			return;
 		}
-		StartRun(RunState::RUN_MODE_ENDLESS, aModeDialog->mDiffSel,
+		StartRun(RunState::RUN_MODE_ENDLESS, RunRules::Health(aModeDialog->mDiffSel),
 			aModeDialog->mScaleSel, aModeDialog->mTempoSel, aModeDialog->mZombotanySel, aEndlessScene,
-			aModeDialog->mBossSel, aModeDialog->mBuffMultSel,
+			aModeDialog->mBossSel, RunRules{aModeDialog->mDiffSel, aModeDialog->mRandomBuffs}.BuffByte(aModeDialog->mBuffMultSel),
 			aModeDialog->mLadderSel, aModeDialog->mZombieBuffSel, aModeDialog->mSpeedSel, aModeDialog->mFirstWaveSel, aModeDialog->mEndlessOptions);
 		return;
 	}
@@ -2115,9 +2115,9 @@ void LawnApp::UpdateAdventureRequest()
 		TodTrace("adventure: the mode picker was cancelled, no run starts");
 		return;
 	}
-	StartRun(aModeResult - RunModeDialog::RunModeDialog_Mode0, aModeDialog->mDiffSel,
+	StartRun(aModeResult - RunModeDialog::RunModeDialog_Mode0, RunRules::Health(aModeDialog->mDiffSel),
 		aModeDialog->mScaleSel, aModeDialog->mTempoSel, aModeDialog->mZombotanySel, 0,
-		aModeDialog->mBossSel, aModeDialog->mBuffMultSel,
+		aModeDialog->mBossSel, RunRules{aModeDialog->mDiffSel, aModeDialog->mRandomBuffs}.BuffByte(aModeDialog->mBuffMultSel),
 		aModeDialog->mLadderSel, aModeDialog->mZombieBuffSel, aModeDialog->mSpeedSel, aModeDialog->mFirstWaveSel);
 }
 
@@ -2152,7 +2152,9 @@ void LawnApp::StartRun(int theRunMode, int theRunDiff, int theRunScale, int theR
     if(mOnlineSession && mOnlineSession->IsConnected() && mOnlineSession->mMatchMode>=0) {
         theRunMode=mOnlineSession->mMatchMode;theRunDiff=theRunScale=theRunTempo=1;
         theZombotany=theEndlessScene=theBuffMult=theLadder=theSpeedTier=theEndlessOptions=0;
-        theBossFlag=2 | (mOnlineSession->SupportsBossFinale() ? RunState::BOSS_FINALE : 0);theZombieBuff=1;theFirstWave=1;
+        theBossFlag=2 | (mOnlineSession->SupportsBossFinale() ? RunState::BOSS_FINALE : 0);theZombieBuff=1;
+        theFirstWave=RunState::RUN_FIRSTWAVE_STD;
+        theBuffMult=RunRules{RunRules::STANDARD}.BuffByte(0);
     }
     if(theRunMode==RunState::RUN_MODE_ENDLESS && !EndlessSaves::ArchiveLegacy(mPlayerInfo->mId,theEndlessScene)) {
         PlayerMessageBox::Show(this,DIALOG_MESSAGE,ModText::Tr("无法开始","Cannot start"),ModText::Tr("请检查可用空间后重试。","Check storage and retry."));return;
@@ -2254,9 +2256,9 @@ void LawnApp::EnterRunLevel()
 		mOnlineSession->SendStartLevel((uint8_t)mGameMode, (uint32_t)aLevel, aSeed,
 			true, mRunState->mRunSeed, (uint16_t)mRunState->mLevelIndex,
 			NetProto::SEAT_UNSET, (uint8_t)mRunState->mMode, (uint8_t)mRunState->mDiff,
-			(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->mZombotany,
+			(uint8_t)mRunState->mScale, (uint8_t)mRunState->mTempo, (uint8_t)mRunState->PlantOptionByte(),
 			(uint8_t)mRunState->mEndlessScene, (uint8_t)mRunState->mBossFlag,
-			(uint8_t)mRunState->mBuffMult, (uint8_t)mRunState->mLadder,
+			(uint8_t)mRunState->BuffOptionByte(), (uint8_t)mRunState->mLadder,
 			(uint8_t)mRunState->mZombieBuffMode, mRunState->mZombieBuffStacks, (uint8_t)mRunState->mSpeedTier, (uint8_t)mRunState->mFirstWave, (uint8_t)mRunState->mEndlessOptions, (uint8_t)mRunState->mCrowdRule);
 		return;
 	}
@@ -2335,25 +2337,25 @@ bool LawnApp::AlignRunToHost(int theRunSeed, int theTargetIndex, int theRunMode,
 		TodLog("[run] the host named an unknown run tempo %d - treating it as standard", theRunTempo);
 		theRunTempo = RunState::RUN_TEMPO_STD;
 	}
-	if (theZombotany != 0 && theZombotany != 1)
-	{
-		TodLog("[run] the host named an unknown zombotany switch %d - treating it as off", theZombotany);
-		theZombotany = 0;
-	}
-
-	// 关底 boss 开关同理（MOD_BUILD 38）：非法值按关。
-	if (!RunState::ValidBossOptions(theBossFlag))
+	// Fixed matchmaking has its own historic wire signature. Its first-wave
+    // byte is a preset marker, not the user-selectable 18-second menu index.
+    if (mOnlineSession && mOnlineSession->mMatchMode >= 0) {
+        theFirstWave = RunState::RUN_FIRSTWAVE_STD;
+        theBuffMult = RunRules{RunRules::STANDARD}.BuffByte(0);
+        theZombotany = 0;
+    }
+    RunRules incomingRules;
+    if (!RunRules::Decode(theZombotany, theBuffMult, incomingRules)) return false;
+    theZombotany &= 3;
+    theBuffMult &= 3;
+    if (incomingRules.tier && theRunDiff != RunRules::Health(incomingRules.tier)) return false;
+    if (!RunState::ValidBossOptions(theBossFlag))
 	{
 		TodLog("[run] the host named an unknown boss switch %d - treating it as off", theBossFlag);
 		theBossFlag = 0;
 	}
 
-	// 增益倍选同理（MOD_BUILD 43）：非法值按 ×1，别让它把越界倍数一路带进发屏算式。
-	if (theBuffMult < RunState::RUN_BUFFMULT_X1 || theBuffMult > RunState::RUN_BUFFMULT_X3)
-	{
-		TodLog("[run] the host named an unknown buff pick multiplier %d - treating it as x1", theBuffMult);
-		theBuffMult = RunState::RUN_BUFFMULT_X1;
-	}
+
 
 	// 场景难度阶梯同理（MOD_BUILD 45）：非法值按现状档（×1.33），别让它把越界档一路带进
 	// 千分比查表。僵尸 buff 档同款（非法值按关）。
@@ -2451,6 +2453,7 @@ bool LawnApp::AlignRunToHost(int theRunSeed, int theTargetIndex, int theRunMode,
 	// 9 条强化层数是"本局进度"而非设置：权威快照在主机（投票结果只驱动 UI、层数只信
 	// START_LEVEL），一律按这条命令的 8 字节覆盖——中途加入/追赶/重试不走样。
     mRunState->mDiff = theRunDiff;
+    mRunState->mRules = incomingRules;
     mRunState->mNextDifficultyPending = false;
 	mRunState->mScale = theRunScale;
 	mRunState->mTempo = theRunTempo;
@@ -2663,7 +2666,25 @@ void LawnApp::UpdateRunPick()
 			if (GetDialog(Dialogs::DIALOG_RUN_PICK) != nullptr) return;
 			// @pvz-online: 候选"抽好了就用"：「重摇」在 PaidReroll 里已经把这一屏重抽过了
 			// （mChoicesRolled 记着）——这儿再抽一遍会把重抽出来的三条冲掉、还白推 mPickCounter。
-			if (!mRunState->ChoicesRolled()) mRunState->RollChoices();
+			if (mRunState->RandomBuffs() && !mRunState->IsPlantPick()) {
+                const int mine = RUN_BUFF_COUNT + RUN_UPGRADE_POTATOMINE;
+                const int before = mRunState->GetEffectiveBuffCount(mine);
+                const int awarded = mRunState->GrantRandomBuffs();
+                if (awarded > 0) {
+                    Plant* plant = nullptr;
+                    while (mBoard->IteratePlants(plant)) {
+                        plant->RefreshRunMaxHealth();
+                        if (!before && mRunState->GetBuffCount(mine) && plant->mSeedType == SeedType::SEED_POTATOMINE &&
+                            plant->mState == PlantState::STATE_NOTREADY)
+                            plant->mStateCountdown = std::min(plant->mStateCountdown, 375);
+                    }
+                    const auto message = std::string(ModText::Tr("随机个人增益 +", "Random personal buffs +")) + std::to_string(awarded);
+                    mBoard->PushCustomBanner(message.c_str());
+                }
+                mRunState->Save(mPlayerInfo->mId);
+                return;
+            }
+            if (!mRunState->ChoicesRolled()) mRunState->RollChoices();
 			// 抽干兜底（方案 §2.4）：增益池一条不剩时 RollChoices 把欠的屏作废了——
 			// 那一刻三条全是哨兵、没得点，屏别开（开了没出口）；下一帧走下面的收尾。
 			if (!mRunState->HasPendingPick()) return;
@@ -2904,6 +2925,22 @@ bool LawnApp::TryOpenZombieVote()
 	int aLevel = mRunState->GetPlayingLevelIndex();
 	int aPerScene = RunState::LevelsPerScene(mRunState->mMode);
 	if (aLevel <= 0 || aPerScene <= 0 || aLevel % aPerScene != 0) return false;
+    if (mRunState->RandomBuffs()) {
+        if (mRunState->mZombieVotedLevel == aLevel) return false;
+        unsigned char ids[2] = {};
+        const int count = mRunState->ResolveRandomZombieBoosts(aLevel, ids);
+        mZombieVoteLevel = aLevel;
+        mZombieVoteRoundsDone = mRunState->mEndlessVoteRounds;
+        mZombieVoteBannerCount = count;
+        for (int i = 0; i < count; ++i) mZombieVoteBannerIds[i] = ids[i];
+        if (count) mZombieVotePendingBanner = ZombieVoteBannerText(count, ids);
+        if (mPlayerInfo) mRunState->Save(mPlayerInfo->mId);
+        // A single result including both IDs. SHARED repeats the authoritative
+        // stack counts for reconnects and also covers fully exhausted pools.
+        if (IsOnlineGame() && mOnlineSession->GetRole() == NetSession::Role::HOST)
+            mOnlineSession->SendZombieVoteResult(static_cast<uint16_t>(aLevel), static_cast<uint8_t>(count), ids);
+        return false;
+    }
 	// 两屏制（MOD_BUILD 56）：档位 = 本场景票数。mZombieVotedLevel == aLevel 时分三种态：
 	// roundsDone <= 0 → 检查点/重开恢复，本场景已投完，不重投；roundsDone >= 档位 → 全结；
 	// 中间态 → 还差屏，继续开下一屏。mZombieVotedLevel != aLevel = 新场景首票，轮次与
@@ -3208,7 +3245,7 @@ void LawnApp::UpdateZombieVote()
             NetProto::MsgZombieVoteOpen opening;
             NetProto::MsgZombieVoteResult result;
             if (mOnlineSession->TakePendingZombieVoteOpen(opening)) {
-                if (mRunState && !mZombieVoteActive) {
+                if (mRunState && !mRunState->RandomBuffs() && !mZombieVoteActive) {
                     if (mZombieVoteLevel != (int)opening.mSceneIndex &&
                         (int)mRunState->mZombieVotedLevel != (int)opening.mSceneIndex) {
                         mZombieVoteRoundsDone = 0;
@@ -3218,6 +3255,27 @@ void LawnApp::UpdateZombieVote()
                         ZombieVoteOpenLocal((int)opening.mSceneIndex, opening.mCandidates);
                 }
             } else if (mOnlineSession->TakePendingZombieVoteResult(result)) {
+                if (mRunState && mRunState->RandomBuffs()) {
+                    const int level = mRunState->GetPlayingLevelIndex();
+                    const int rounds = mRunState->GetZombieBuffPerScene();
+                    if (result.mSceneIndex != level || level <= 0 || mRunState->IsBossFinale() ||
+                        level % RunState::LevelsPerScene(mRunState->mMode) != 0 || !rounds ||
+                        result.mCount > rounds || mRunState->mZombieVotedLevel == level) continue;
+                    mZombieVoteLevel = level;
+                    mZombieVoteBannerCount = result.mCount;
+                    mZombieVoteRoundsDone = mRunState->mEndlessVoteRounds = rounds;
+                    mRunState->mZombieVotedLevel = result.mSceneIndex;
+                    for (int i = 0; i < 2; ++i) {
+                        mRunState->mEndlessVoteIds[i] = i < result.mCount ? result.mIds[i] : 255;
+                        if (i < result.mCount) {
+                            mRunState->AddZombieBuffStack(result.mIds[i]);
+                            mZombieVoteBannerIds[i] = result.mIds[i];
+                        }
+                    }
+                    if (result.mCount) mZombieVotePendingBanner = ZombieVoteBannerText(result.mCount, result.mIds);
+                    if (mPlayerInfo) mRunState->Save(mPlayerInfo->mId);
+                    continue;
+                }
                 if (!mRunState || !mZombieVoteActive || mZombieVoteLevel != (int)result.mSceneIndex)
                     continue;
                 // Commit the same authoritative RESULT locally before a host can

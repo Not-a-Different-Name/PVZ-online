@@ -1,4 +1,5 @@
 #include "GameButton.h"
+#include "../ModText.h"
 #include "../../LawnApp.h"
 #include "../../Resources.h"
 #include "../../Sexy.TodLib/TodCommon.h"
@@ -51,7 +52,23 @@ void DrawStoneButton(Graphics* g, int x, int y, int theWidth, int theHeight, boo
 	}
 	g->DrawImage(aRightImage, aRightX, y);
 
-	g->SetFont(isHighLighted ? Sexy::FONT_DWARVENTODCRAFT18BRIGHTGREENINSET : Sexy::FONT_DWARVENTODCRAFT18GREENINSET);
+    // The original bitmap font has only part of the Chinese character set.
+    // Keep the whole label in one font when a glyph would otherwise disappear.
+    auto* font = isHighLighted ? Sexy::FONT_DWARVENTODCRAFT18BRIGHTGREENINSET : Sexy::FONT_DWARVENTODCRAFT18GREENINSET;
+    for (int at = 0; at < int(theLabel.size()); ) {
+        const wchar_t ch = UTF8NextChar(theLabel, at);
+        if (ch < 0x4E00 || ch > 0x9FFF || font->CharWidth(ch) > 0) continue;
+        const auto text = ModText::WideFromUtf8(theLabel.c_str());
+        auto* fallback = ModText::GetFont(12, true);
+        if (!fallback) break;
+        const int left = aFontX + (theWidth - ModText::TextWidth(fallback, text)) / 2;
+        const int top = aFontY + (theHeight - ModText::LineHeight(fallback)) / 2;
+        const Color foreground = theGoldLabel ? Color(255,210,72) : isHighLighted ? Color(175,255,117) : Color(94,224,66);
+        ModText::DrawTextWide(g, fallback, left + 1, top + 1, text, Color(18,34,17), g->mClipRect);
+        ModText::DrawTextWide(g, fallback, left, top, text, foreground, g->mClipRect);
+        return;
+    }
+    g->SetFont(font);
 	aFontX += (theWidth - Sexy::FONT_DWARVENTODCRAFT18GREENINSET->StringWidth(theLabel)) / 2 + 1;
 	aFontY += (theHeight - Sexy::FONT_DWARVENTODCRAFT18GREENINSET->GetAscent() / 6 - 1 + Sexy::FONT_DWARVENTODCRAFT18GREENINSET->GetAscent()) / 2 - 4;
 	// 金色字（权重批 2026-10-09）：3★ 增益按钮标签；白→金只换染色，字模不变。
