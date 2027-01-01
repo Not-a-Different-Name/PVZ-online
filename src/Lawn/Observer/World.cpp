@@ -95,8 +95,41 @@ void AnimationPool(Wire&io,LawnApp*app){
  }
  if(io.reading){pool.mMaxUsedCount=used;pool.mSize=count;pool.mNextKey=key;pool.mFreeListHead=used;for(unsigned i=used;i>0;--i)if(!ids.count(i-1)){PoolID(pool,i-1)=pool.mFreeListHead;pool.mFreeListHead=i-1;}}
 }
+// Ordinary bullets are predicted locally. A giant throws only once, so a
+// mid-flight viewer also needs the original launch, target and elapsed ticks.
+void GiantVehicles(Wire& io, Board* board)
+{
+    std::vector<Projectile*> vehicles;
+    if (!io.reading) {
+        Projectile* p = nullptr;
+        while (board->IterateProjectiles(p))
+            if (!p->mDead && p->mProjectileType == PROJECTILE_GIANT_RV) vehicles.push_back(p);
+    }
+    uint32_t count = static_cast<uint32_t>(vehicles.size());
+    io.Value(count);
+    if (!io.ok || count > board->mProjectiles.mMaxSize) { io.ok = false; return; }
+    for (uint32_t i = 0; i < count && io.ok; ++i) {
+        int32_t col = 0, row = 0, startX = 0, startY = 0, age = 0;
+        if (!io.reading) {
+            auto* p = vehicles[i];
+            col = int(p->mCobTargetX);
+            row = p->mCobTargetRow;
+            age = p->mProjectileAge;
+            const int elapsed = (std::min)(int(age), RunSpeciesRuntime::RV_FLIGHT_TICKS);
+            startX = int32_t(std::lround(p->mPosX - elapsed * p->mVelX));
+            startY = int32_t(std::lround(p->mPosY - elapsed * p->mVelY));
+        }
+        io.Value(col); io.Value(row); io.Value(startX); io.Value(startY); io.Value(age);
+        if (io.reading && (!io.ok || startX < 0 || startX > 2000 || startY < 0 || startY > 1000 ||
+            !RunSpeciesRuntime::SpawnRV(board, col, row, startX, startY, age))) {
+            io.ok = false;
+            return;
+        }
+    }
+}
+
 void State(Wire&io,Board*b,std::string&rng){
- auto*a=b->mApp;uint32_t magic=0x31575350,version=2;io.Value(magic);io.Value(version);if(magic!=0x31575350||version!=2){io.ok=false;return;}
+ auto*a=b->mApp;uint32_t magic=0x31575350,version=3;io.Value(magic);io.Value(version);if(magic!=0x31575350||version!=3){io.ok=false;return;}
  io.Value(a->mGameMode);io.Value(a->mGameScene);io.Scalar<int32_t>(a->mAppRandSeed);io.Scalar<int32_t>(a->mPlayerInfo->mLevel);io.Scalar<int32_t>(a->mPlayerInfo->mFinishedAdventure);
  bool run=a->GetRunState()!=nullptr;io.Value(run);
  if(io.reading){
@@ -107,7 +140,7 @@ void State(Wire&io,Board*b,std::string&rng){
 #endif
  }
  if(run)io.Value(*a->GetRunState());io.Value(*b);io.Value(*b->mChallenge);io.Value(*b->mSeedBank);
- AnimationPool(io,a);Pool(io,b->mPlants);Pool(io,b->mZombies);/* Existing bullets are intentionally omitted; ordinary plants refill the scene locally. */Pool(io,b->mCoins);Pool(io,b->mLawnMowers);Pool(io,b->mGridItems);
+ AnimationPool(io,a);Pool(io,b->mPlants);Pool(io,b->mZombies);GiantVehicles(io,b);Pool(io,b->mCoins);Pool(io,b->mLawnMowers);Pool(io,b->mGridItems);
  Pool(io,a->mEffectSystem->mAttachmentHolder->mAttachments);if(io.reading){for(auto*attachment:Live(a->mEffectSystem->mAttachmentHolder->mAttachments)){if(attachment->mNumEffects<0||attachment->mNumEffects>MAX_EFFECTS_PER_ATTACHMENT){attachment->mNumEffects=0;io.ok=false;return;}int kept=0;for(int i=0;i<attachment->mNumEffects;++i)if(attachment->mEffectArray[i].mEffectType==EFFECT_REANIM||attachment->mEffectArray[i].mEffectType==EFFECT_ATTACHMENT)attachment->mEffectArray[kept++]=attachment->mEffectArray[i];attachment->mNumEffects=kept;}}
  auto trailer=[&](auto save,auto load){std::vector<unsigned char> blob;if(!io.reading)blob=save(b);io.Value(blob);if(io.reading&&io.ok&&!load(b,blob.data(),blob.size()))io.ok=false;};
  trailer(RunSpeciesRuntime::SaveTrailer,RunSpeciesRuntime::LoadTrailer);
@@ -187,7 +220,7 @@ void CarryPredictedProjectiles(Board* previous, Board* next)
     Projectile* item = nullptr;
     while (previous->mProjectiles.DataArrayIterate(item))
     {
-        if (item->mDead)
+        if (item->mDead || item->mProjectileType == PROJECTILE_GIANT_RV)
             continue;
 
         Projectile* copy = next->mProjectiles.DataArrayTryAlloc();

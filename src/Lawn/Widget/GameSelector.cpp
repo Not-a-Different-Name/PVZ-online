@@ -31,6 +31,7 @@
 #include "ZombatarWidget.h"
 #include "../ZenGarden.h"
 #include "GameSelector.h"
+#include "ReleaseDialog.h"
 #include "OnlineUiDraw.h"
 #include "../../LawnApp.h"
 #include "AlmanacDialog.h"
@@ -442,6 +443,7 @@ GameSelector::GameSelector(LawnApp* theApp)
 	AddWidget(mStoreButton);
 	AddWidget(mAlmanacButton);
 	AddWidget(mOverlayWidget);
+    ReleaseUi::AddMenuButton(this,mApp);
 }
 
 GameSelector::~GameSelector()

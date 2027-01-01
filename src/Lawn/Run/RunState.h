@@ -5,6 +5,7 @@
 
 #include "ZombieBuffRules.h"
 #include "EndlessRules.h"
+#include "RunRules.h"
 #include "CrowdRules.h"
 #include <string>
 #include <vector>
@@ -83,6 +84,7 @@ public:
 		ZOMBIE_BUFF_PLANT_TAX = 9,    // 加价：所有植物最终种植费用 +25 阳光/层
 		ZOMBIE_BUFF_SOFTRESIST = 8,
         ZOMBIE_BUFF_GIANT_CHAIN = RunSpeciesRules::GIANT_CHAIN,
+        ZOMBIE_BUFF_GIANT_RV = RunSpeciesRules::GIANT_RV,
         ZOMBIE_BUFF_JACK_DEATH = RunSpeciesRules::JACK_DEATH,
         ZOMBIE_BUFF_ARMORED_BALLOON = RunSpeciesRules::ARMORED_BALLOON,
         ZOMBIE_BUFF_FAST_ZAMBONI = RunSpeciesRules::FAST_ZAMBONI,
@@ -357,7 +359,7 @@ public:
         if (theId == ZOMBIE_BUFF_SWIFT) return ZombieBuffCount(theId) == 0;
         if (theId == ZOMBIE_BUFF_RAVENOUS && ZombieBuffCount(ZOMBIE_BUFF_GHOSTWALK) > 0) return false;
         if (IsNewEndless()) {
-            const int caps[RUN_ZOMBIE_BUFF_COUNT]={1,12,1,5,50,1,1,1,1,255,2,255,1,255,255,255,255,1,1,1};
+            const int caps[RUN_ZOMBIE_BUFF_COUNT]={1,12,1,5,50,1,1,1,1,255,2,255,1,255,255,255,255,1,1,1,1};
             if(ZombieBuffCount(theId)>=caps[theId])return false;
         }
 		return (theId != ZOMBIE_BUFF_STEADFAST && theId != ZOMBIE_BUFF_SOFTRESIST &&
@@ -461,6 +463,23 @@ public:
 	bool				IsComplete() const { return mMode != RUN_MODE_ENDLESS && mLevelIndex >= GetLevelCount(); }
 	// @pvz-online: 无尽档判定（无尽续草坪批）：草坪原地续关的几个分叉口都问这一句。
 	bool				IsEndless() const { return mMode == RUN_MODE_ENDLESS; }
+    RunRules mRules;
+    bool RandomBuffs() const { return mRules.random; }
+    int PlantOptionByte() const { return mRules.PlantByte(mZombotany); }
+    int BuffOptionByte() const { return mRules.BuffByte(mBuffMult); }
+    bool PlantZombiesEnabled() const {
+        return mZombotany == 1 || (mZombotany == RunRules::FROM_NIGHT &&
+            (IsEndless() ? GetPlayingLevelIndex() >= 5 : GetSceneIndex() > 0));
+    }
+    RunRules::Options CurrentOptions() const {
+        return {mScale, mTempo, mZombotany, IsEndless() ? (mEndlessOptions & 3) : GiantBossTier(),
+            mLadder, mZombieBuffMode, mSpeedTier, mFirstWave};
+    }
+    void ApplyPreset(int tier);
+    int PersonalPickMultiplier() const { return BuffMultValueFor(mBuffMult) * (RandomBuffs() ? 2 : 1); }
+    int GrantRandomBuffs();
+    int ResolveRandomZombieBoosts(int level, unsigned char ids[2]);
+    bool ApplyFinalDuel(bool host);
     bool mPlantBuffRemovalUsed = false;
     bool CanRemovePlantBuff(int id) const;
     bool RemovePlantBuff(int id, int profileId);
@@ -506,6 +525,8 @@ public:
 	int					GetPlayingLevelIndex() const;
 	int					GetSceneIndex() const;
 	int					GetDifficultyPermille() const;
+    // Health grows faster than spawn points on the two harder campaign presets.
+    int GetZombieHealthPermille() const;
     // @pvz-online: only StartNew opts in; loading missing/old markers restores legacy rules.
     int mCrowdRule = CrowdRules::LEGACY;
     bool UsesCrowdCompression() const { return mCrowdRule == CrowdRules::ABOVE_80_HALF; }

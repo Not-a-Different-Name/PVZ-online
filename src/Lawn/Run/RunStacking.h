@@ -25,7 +25,10 @@ inline bool Full(Board* b,int x,int y,SeedType seed) {
  const bool cob=seed==SEED_COBCANNON || (seed==SEED_KERNELPULT && b->mApp->RunPlantUpgradeCount(SEED_KERNELPULT)>0);
  return cob && !RunPlantTraits::CompactCob(b->mApp) && (x+1>=9 || Count(b,x+1,y)>=4);
 }
+bool JiahaoActive(Plant* plant);
 inline int HealthLine(Board* b,Plant* plant) {
+ // Leave space above the cap. At the top edge place the number below the mushroom.
+ if(JiahaoActive(plant))return plant->mY<135 ? -6 : 2;
  if(!Enabled(b->mApp))return 0;
  int line=0;Plant*p=nullptr;
  while(b->IteratePlants(p))if(p!=plant && Covers(b,p,plant->mPlantCol,plant->mRow) && p->mRenderOrder<plant->mRenderOrder)++line;

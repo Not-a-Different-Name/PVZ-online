@@ -35,7 +35,9 @@ class RunFlowScreen : public Sexy::Widget, public Sexy::ButtonListener
     int mSpeedTier=0;
     int mFirstWave=0;
     Sexy::ButtonWidget* mFirstWaveButton=nullptr;
-    int mDifficulty = 1, mScale = 1, mTempo = 1, mZombotany = 0, mEndlessScene = 0, mBossFlag = 2 | RunState::BOSS_FINALE, mLadder = 0, mZombieBuff = 1;
+    bool mRandomBuffs = false;
+    void ChoosePreset(int tier);
+    int mDifficulty = RunRules::STANDARD, mScale = 1, mTempo = 1, mZombotany = 0, mEndlessScene = 0, mBossFlag = 2 | RunState::BOSS_FINALE, mLadder = 0, mZombieBuff = 1;
     Sexy::ButtonWidget* mOptionButtons[6]{};
     void RefreshOptionLabels();
 public:

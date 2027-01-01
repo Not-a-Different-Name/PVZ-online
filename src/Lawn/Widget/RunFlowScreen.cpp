@@ -11,6 +11,7 @@
 #include "../Run/RunBuffs.h"
 #include "../Run/RunPortSupport.h"
 #include "../ModText.h"
+#include "RunPresetText.h"
 #include "../System/PlayerInfo.h"
 #include "../SeedPacket.h"
 #include "../../PvzpLib/PvzpCommon.h"
@@ -126,7 +127,10 @@ RunFlowScreen::RunFlowScreen(LawnApp* app, bool modePage, int endlessScene) : mA
             card->mLabel=labels[i];card->Resize(174+i*174,160,104,115);AddWidget(card);mModeButtons.push_back(card);
         }
         addButton(15, mEndlessPage?ModText::Tr("开始新无尽", "Start new endless"):ModText::Tr("无尽", "Endless"), 300, 292, 200, 48);
-        for(int i=0;i<3;++i)addButton(40+i,ModText::Tr(i==0?"轻松 x0.5":i==1?"标准 x1":"高压 x2",i==0?"Easy x0.5":i==1?"Standard x1":"High x2"),122+i*190,400,176,48);
+        for (int i = 0; i < RunRules::COUNT; ++i) {
+            auto* button = addButton(40+i,RunPresetText::Name(i+1),40+i*146,400,136,50);
+            button->SetFont(ModText::FontFor(Sexy::FONT_DWARVENTODCRAFT18, 22));
+        }
         for (int i = 0; i < 6; ++i)
             mOptionButtons[i] = addButton(20 + i, "", 64 + (i % 2) * 344, 154 + (i / 2) * 74, 328, 54);
         RefreshOptionLabels();
@@ -140,7 +144,7 @@ RunFlowScreen::RunFlowScreen(LawnApp* app, bool modePage, int endlessScene) : mA
         mZombieBuffButton = addButton(27, ModText::Tr("僵尸强化：1", "Zombie boosts: 1"), 64, 376, 328, 54);
         const char* ladders[] = { "1.33", "1", "1.2", "1.5", "2" };
         mLadderButton = addButton(26, ModText::Format("场景阶梯：x{}", "Scene ladder: x{}", ladders[mLadder]), 408, 376, 328, 54);
-        mBuffMultButton = addButton(14, ModText::Format("增益倍选：x{}", "Buff picks: x{}", RunState::BuffMultValueFor(mBuffMult)), 64, 450, 328, 44);
+        mBuffMultButton = addButton(14, ModText::Format("个人增益基础：x{}", "Base buffs: x{}", RunState::BuffMultValueFor(mBuffMult)), 64, 450, 328, 44);
         mSpeedButton=addButton(29,ModText::Tr(mEndlessPage?"移速成长（每五关）：无":"移速成长（每场景）：无", "Speed growth: none"),408,450,328,44);
         mFirstWaveButton=addButton(33,ModText::Tr("首波等待：30 s", "First wave: 30 sec"),64,450,328,44);
         addButton(31, ModText::Tr("上一页", "Previous"), 64, 448, 164, 48);
@@ -198,7 +202,7 @@ void RunFlowScreen::RefreshModePage()
         b->SetVisible(visible);
         if (advanced && optionIndex >= 0)
             b->Resize(64 + (optionIndex % 2) * 344, 188 + ((optionIndex % 4) / 2) * 110, 328, 64);
-        if(b->mId>=40&&b->mId<=42)b->mInverted=(b->mId-40==mDifficulty);
+        if(b->mId>=40&&b->mId<=44)b->mInverted=(b->mId-39==mDifficulty);
         if(b->mId==28)b->mLabel=mAdvanced?ModText::Tr("返回模式","Back"):ModText::Tr("更多设置", "More settings");
     }
     MarkDirty();
@@ -230,16 +234,44 @@ void RunFlowScreen::RefreshDamageLabels()
     MarkDirty();
 }
 
+void RunFlowScreen::ChoosePreset(int tier)
+{
+    if (!RunRules::Valid(tier)) return;
+    mDifficulty = tier;
+    const auto preset = RunRules::Defaults(tier, mEndlessPage);
+    mScale = preset.scale;
+    mTempo = preset.tempo;
+    mZombotany = preset.plants;
+    if (mEndlessPage) mEndlessOptions = (mEndlessOptions & ~3) | preset.boss;
+    else mBossFlag = (mBossFlag & RunState::BOSS_FINALE) | preset.boss;
+    mZombieBuff = preset.boosts;
+    mSpeedTier = preset.speed;
+    mLadder = preset.ladder;
+    mFirstWave = preset.first;
+    const char* steps[] = { "1.33", "1", "1.2", "1.5", "2" };
+    const char* speeds[] = {ModText::Tr("无","none"), "x1.03", "x1.05"};
+    const int delays[] = {30,18,60};
+    mFirstWaveButton->mLabel = ModText::Format("首波等待：{} s","First wave: {} sec",delays[mFirstWave]);
+    mLadderButton->mLabel = (mLadder == 0 && mDifficulty == RunRules::HIGH ? ModText::Tr("血量×1.5 / 出怪×1.33","HP x1.5 / Spawns x1.33") :
+        mLadder == 0 && mDifficulty == RunRules::NIGHTMARE ? ModText::Tr("血量×1.65 / 出怪×1.33","HP x1.65 / Spawns x1.33") :
+        ModText::Format("场景阶梯：x{}", "Scene ladder: x{}", steps[mLadder]));
+    mSpeedButton->mLabel = ModText::Format(mEndlessPage ? "移速成长（每五关）：{}" : "移速成长（每场景）：{}", "Speed growth: {}", speeds[mSpeedTier]);
+    mZombieBuffButton->mLabel = ModText::Format("僵尸强化：{}", "Zombie boosts: {}", mZombieBuff ? std::to_string(mZombieBuff) : ModText::Tr("关", "off"));
+    RefreshOptionLabels();
+    RefreshModePage();
+}
+
 void RunFlowScreen::RefreshOptionLabels()
 {
-    const char* difficulties[] = { ModText::Tr("轻松", "Easy"), ModText::Tr("标准", "Standard"), ModText::Tr("高压", "High") };
+
     const char* scales[] = { ModText::Tr("少量", "Half"), ModText::Tr("标准", "Standard"), ModText::Tr("多量", "Double"), ModText::Tr("海量", "Quadruple") };
     const char* tempos[] = { ModText::Tr("快", "Fast"), ModText::Tr("标准", "Standard"), ModText::Tr("慢", "Slow") };
     const char* scenes[] = { ModText::Tr("白天", "Day"), ModText::Tr("夜晚", "Night"), ModText::Tr("泳池", "Pool"), ModText::Tr("迷雾", "Fog"), ModText::Tr("屋顶", "Roof") };
-    mOptionButtons[0]->mLabel = ModText::Format("难度：{}", "Difficulty: {}", difficulties[mDifficulty]);
+    mOptionButtons[0]->mLabel = mRandomBuffs ? ModText::Tr("随机模式 · 开", "Random mode: on") : ModText::Tr("随机模式 · 关", "Random mode: off");
+    mOptionButtons[0]->mInverted = mRandomBuffs;
     mOptionButtons[1]->mLabel = ModText::Format("规模：{}", "Scale: {}", scales[mScale]);
     mOptionButtons[2]->mLabel = ModText::Format("快慢：{}", "Tempo: {}", tempos[mTempo]);
-    mOptionButtons[3]->mLabel = ModText::Format("植物僵尸：{}", "Zombotany: {}", mZombotany ? ModText::Tr("开", "On") : ModText::Tr("关", "Off"));
+    mOptionButtons[3]->mLabel = ModText::Format("植物僵尸：{}", "Zombotany: {}", mZombotany == RunRules::FROM_NIGHT ? (mEndlessPage ? ModText::Tr("第6关起", "Level 6+") : ModText::Tr("夜晚起", "Night+")) : mZombotany ? ModText::Tr("开", "On") : ModText::Tr("关", "Off"));
     mOptionButtons[4]->mLabel = ModText::Format("关底头目：{}", "Final boss: {}", (mBossFlag&3)==2?ModText::Tr("末关+场景3", "Final + Scene 3"):(mBossFlag&3)==1?ModText::Tr("仅末关","Final"):ModText::Tr("关","Off"));
     if(mEndlessPage) {
         const char* cycles[]={ModText::Tr("关","Off"),ModText::Tr("每十关","Every 10"),ModText::Tr("每五关","Every 5")};
@@ -268,9 +300,18 @@ void RunFlowScreen::Draw(Sexy::Graphics* g)
             PvzpDrawStringWrapped(g,mOptionButtons[5]->mLabel,Sexy::Rect(80,185,640,40),font,Sexy::Color(245,230,165),DS_ALIGN_CENTER);
             PvzpDrawStringWrapped(g,mCheckpointLine.empty()?ModText::Tr("保留阵型 · 全植物 · 十卡槽 · 五关一阶段","Keep your lawn / All plants / 10 slots / 5-level stages"):mCheckpointLine,Sexy::Rect(80,228,640,54),font,Sexy::Color(205,205,190),DS_ALIGN_CENTER);
         }
-        if(!mAdvanced)PvzpDrawStringWrapped(g,ModText::Tr("出怪难度","Zombie difficulty"),Sexy::Rect(150,362,500,28),font,Sexy::Color(205,205,190),DrawStringJustification::DS_ALIGN_CENTER);
-        else {
-            if(mEndlessPage && mAdvancedPage != 3)PvzpDrawStringWrapped(g,ModText::Tr("固定场景 · 保留阵型 · 每五关进入新阶段","Fixed field / Keep lineup / New stage every 5 levels"),Sexy::Rect(80,380,640,58),font,Sexy::Color(205,205,190),DS_ALIGN_CENTER);
+        if (!mAdvanced) {
+            const RunRules::Options actual{mScale,mTempo,mZombotany,mEndlessPage ? mEndlessOptions&3 : mBossFlag&3,
+                mLadder,mZombieBuff,mSpeedTier,mFirstWave};
+            const bool custom = actual.Differences(RunRules::Defaults(mDifficulty,mEndlessPage)) != 0;
+            PvzpDrawStringWrapped(g,RunPresetText::Summary(mDifficulty,mEndlessPage,custom,mRandomBuffs),
+                Sexy::Rect(40,354,720,42),font,Sexy::Color(233,217,164),DS_ALIGN_CENTER);
+        } else {
+            if (mAdvancedPage == 0)
+                PvzpDrawStringWrapped(g,ModText::Tr("随机模式自动抽取个人、团队和僵尸增益。个人和团队增益数量翻倍。", "Random mode draws all three buff types. Personal and team picks double."),
+                    Sexy::Rect(76,380,648,60),font,Sexy::Color(235,220,179),DS_ALIGN_CENTER);
+            else if (mEndlessPage && mAdvancedPage != 3)
+                PvzpDrawStringWrapped(g,ModText::Tr("固定场景 · 保留阵型 · 每五关进入新阶段","Fixed field / Keep lineup / New stage every 5 levels"),Sexy::Rect(80,380,640,58),font,Sexy::Color(205,205,190),DS_ALIGN_CENTER);
             const char* groups[] = {ModText::Tr("基础设置 · 点按切换档位", "Basics · tap to change"),
                 ModText::Tr("成长与首领 · 点按切换档位", "Growth and bosses · tap to change"),
                 ModText::Tr("场景设置 · 点按切换档位", "Scenes · tap to change"), ModText::Tr("伤害统计 · 仅本机显示", "Damage statistics / Local display")};
@@ -354,7 +395,7 @@ void RunFlowScreen::ButtonDepress(int id)
         if(id==29){mSpeedTier=(mSpeedTier+1)%3;
             const char* tiers[]={ModText::Tr("无","none"),"x1.03","x1.05"};
             mSpeedButton->mLabel=ModText::Format(mEndlessPage?"移速成长（每五关）：{}":"移速成长（每场景）：{}","Speed growth: {}",tiers[mSpeedTier]);return;}
-        if(id>=40&&id<=42){mDifficulty=id-40;RefreshOptionLabels();RefreshModePage();return;}
+        if(id>=40&&id<=44){ChoosePreset(id-39);return;}
         if (id == 39 && !mEndlessPage) {
             const auto* session = mApp->mOnlineSession.get();
             if (session && session->IsActive() && (!session->SupportsBossFinale() || session->mMatchMode >= 0)) return;
@@ -364,10 +405,10 @@ void RunFlowScreen::ButtonDepress(int id)
         }
         if (id >= 20 && id <= 25)
         {
-            if (id == 20) mDifficulty = (mDifficulty + 1) % 3;
+            if (id == 20) mRandomBuffs = !mRandomBuffs;
             if (id == 21) mScale = (mScale + 1) % 4;
             if (id == 22) mTempo = (mTempo + 1) % 3;
-            if (id == 23) mZombotany ^= 1;
+            if (id == 23) mZombotany = (mZombotany + 1) % 3;
             if (id == 24) {if(mEndlessPage)mEndlessOptions=(mEndlessOptions&~3)|(((mEndlessOptions&3)+1)%3);else mBossFlag=(mBossFlag & RunState::BOSS_FINALE)|(((mBossFlag&3)+1)%3);}
             if (id == 25) mEndlessScene = (mEndlessScene + 1) % 5;
             RefreshOptionLabels();
@@ -384,22 +425,24 @@ void RunFlowScreen::ButtonDepress(int id)
         {
             mLadder = (mLadder + 1) % 5;
             const char* ladders[] = { "1.33", "1", "1.2", "1.5", "2" };
-            mLadderButton->mLabel = ModText::Format("场景阶梯：x{}", "Scene ladder: x{}", ladders[mLadder]);
+            mLadderButton->mLabel = (mLadder == 0 && mDifficulty == RunRules::HIGH ? ModText::Tr("血量×1.5 / 出怪×1.33","HP x1.5 / Spawns x1.33") :
+        mLadder == 0 && mDifficulty == RunRules::NIGHTMARE ? ModText::Tr("血量×1.65 / 出怪×1.33","HP x1.65 / Spawns x1.33") :
+        ModText::Format("场景阶梯：x{}", "Scene ladder: x{}", ladders[mLadder]));
             MarkDirty();
             return;
         }
         if (id == 14)
         {
             mBuffMult = (mBuffMult + 1) % 3;
-            mBuffMultButton->mLabel = ModText::Format("增益倍选：x{}", "Buff picks: x{}", RunState::BuffMultValueFor(mBuffMult));
+            mBuffMultButton->mLabel = ModText::Format("个人增益基础：x{}", "Base buffs: x{}", RunState::BuffMultValueFor(mBuffMult));
             MarkDirty();
             return;
         }
         if (id == 13) {if(mEndlessPage)mApp->ChooseEndlessSave();else mApp->ResumeRun();}
         else if(id==15 && !mEndlessPage){mApp->ShowRunMenu(mEndlessScene);return;}
         else if ((id >= 10 && id <= 12) || id == 15)
-            mApp->StartRun(id == 15 ? RunState::RUN_MODE_ENDLESS : id - 10, mBuffMult,
-                mDifficulty, mScale, mTempo, mZombotany, mEndlessScene, mBossFlag, mLadder, mZombieBuff,mSpeedTier, mFirstWave,mEndlessPage?mEndlessOptions:0);
+            mApp->StartRun(id == 15 ? RunState::RUN_MODE_ENDLESS : id - 10, RunRules{mDifficulty, mRandomBuffs}.BuffByte(mBuffMult),
+                RunRules::Health(mDifficulty), mScale, mTempo, mZombotany, mEndlessScene, mBossFlag, mLadder, mZombieBuff,mSpeedTier, mFirstWave,mEndlessPage?mEndlessOptions:0);
         return;
     }
     if(mSubmitted || !mPickRun || mApp->mRunState.get()!=mPickRun || mPickRun->mPickCounter!=mExpectedCounter)return;

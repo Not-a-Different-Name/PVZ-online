@@ -49,7 +49,7 @@ public:
     static Sexy::Rect DetailArrow(bool right) { return Sexy::Rect(right ? 664 : 314, 466, 72, 44); }
     static Sexy::Rect ToolRect(int index) {
         if (index == 5) return Sexy::Rect(40, 416, 680, 40);
-        if (index == 0) return Sexy::Rect(40, 158, 680, 48);
+        if (index == 0 || index == 7) return Sexy::Rect(index == 0 ? 40 : 390, 158, 330, 48);
         if (index == 1 || index == 2) return Sexy::Rect(index == 1 ? 40 : 390, 226, 330, 48);
         return Sexy::Rect(40, index == 3 ? 294 : 362, 680, 48);
     }
@@ -128,6 +128,7 @@ public:
         for (int index = buffsOnly ? 1 : 0; index < 4; ++index)
             if ((index == 0 || run) && TabRect(index, buffsOnly, teamAvailable).Contains(x, y)) return 200 + index;
         if (tab == 0) {
+            if (ToolRect(7).Contains(x,y)) return 507;
             for (int index = 0; index < 2; ++index)
                 if (CreatorRect(index).Contains(x, y)) return 510 + index;
             for (int index = 0; index < 6; ++index)
@@ -183,6 +184,7 @@ public:
             for (int index = 0; index < 6; ++index)
                 SeatUi::Button(graphics, ToolRect(index), tools[index].c_str(),
                     index == 0 || index == 3 || index == 5 || (index == 4 ? online : hasBoard), down == 500 + index);
+            SeatUi::Button(graphics, ToolRect(7), ModText::Tr("游戏更新", "Game updates"), true, down == 507);
             const char* creatorLabels[] = {ModText::Tr("B站 UP主主页", "Bilibili creator"), ModText::Tr("爱发电 · 支持作者", "Support on Afdian")};
             const char* creatorUrls[] = {"space.bilibili.com/491197058", "afdian.com/a/pvzol"};
             for (int index = 0; index < 2; ++index) {

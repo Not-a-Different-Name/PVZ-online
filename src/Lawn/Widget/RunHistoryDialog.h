@@ -7,6 +7,7 @@
 #include "../System/PlayerInfo.h"
 #include <ctime>
 
+#include "RunPresetText.h"
 class RunHistoryDialog : public LawnDialog {
     LawnApp* app;
     std::vector<RunHistory::Record> records;
@@ -72,13 +73,13 @@ public:
                 ModText::Tr("本人总伤害 ","Your total damage ")+std::to_string(r.totalDamage)+ModText::Tr("；首领伤害 ","; boss damage ")+std::to_string(r.bossDamage),
                 r.partial?ModText::Tr("伤害记录不完整，仅包含已记录部分。","Damage is partial; only recorded participation is included."):ModText::Tr("伤害只计本人实际参与。","Damage covers your actual participation."),
                 ModText::Tr("种子 ","Seed ")+std::to_string(r.seed)+ModText::Tr("   ·   植物 ","   ·   Plants ")+std::to_string(r.pool)+ModText::Tr("   ·   增益种类 ","   ·   Buff types ")+std::to_string(r.buffs),
-                ModText::Tr("难度：","Difficulty: ")+std::string(r.settings[DIFF]==0?ModText::Tr("轻松","Easy"):r.settings[DIFF]==1?ModText::Tr("标准","Standard"):ModText::Tr("高压","Hard"))+
+                ModText::Tr("难度：","Difficulty: ")+std::string(r.settings[PRESET] ? RunPresetText::Name(r.settings[PRESET]) : r.settings[DIFF]==0?ModText::Tr("轻松","Easy"):r.settings[DIFF]==1?ModText::Tr("标准","Standard"):ModText::Tr("高压","Hard"))+
                     ModText::Tr("   规模 ×","   Scale x")+(r.settings[SCALE]==0?"0.5":r.settings[SCALE]==1?"1":r.settings[SCALE]==2?"2":"4")+
                     ModText::Tr("   节奏：","   Tempo: ")+(r.settings[TEMPO]==0?ModText::Tr("快","Fast"):r.settings[TEMPO]==1?ModText::Tr("标准","Standard"):ModText::Tr("慢","Slow")),
-                ModText::Tr("增益倍选 ×","Buff picks x")+std::to_string(r.settings[BUFFMULT]+1)+ModText::Tr("   ·   植物僵尸：","   ·   Zombotany: ")+ModText::Tr(r.settings[ZOMBOTANY]?"开":"关",r.settings[ZOMBOTANY]?"On":"Off"),
+                (r.settings[RANDOM_BUFFS]?ModText::Tr("随机增益 ×","Random buffs x"):ModText::Tr("增益倍选 ×","Buff picks x"))+std::to_string((r.settings[BUFFMULT]+1)*(r.settings[RANDOM_BUFFS]?2:1))+ModText::Tr("   ·   植物僵尸：","   ·   Zombotany: ")+(r.settings[ZOMBOTANY]==2 ? (r.settings[MODE]==3?ModText::Tr("第6关起","Level 6+"):ModText::Tr("夜晚起","Night+")) : ModText::Tr(r.settings[ZOMBOTANY]?"开":"关",r.settings[ZOMBOTANY]?"On":"Off")),
                 ModText::Tr("首领：","Boss: ")+std::string(r.settings[MODE]==3?
                     (EndlessRules::BossPeriod(r.settings[ENDLESS])==10?ModText::Tr("每十关","Every 10 stages"):EndlessRules::BossPeriod(r.settings[ENDLESS])==5?ModText::Tr("每五关","Every 5 stages"):ModText::Tr("关闭","Off")):
-                    (r.settings[BOSS]==0?ModText::Tr("关闭","Off"):r.settings[BOSS]==1?ModText::Tr("仅末关","Final stage"):ModText::Tr("末关与中途","Final and mid-run")))
+                    ((r.settings[BOSS]&3)==0?ModText::Tr("关闭","Off"):(r.settings[BOSS]&3)==1?ModText::Tr("仅末关","Final stage"):ModText::Tr("末关与中途","Final and mid-run")))
             };
             for(size_t i=0;i<lines.size();++i)SeatUi::Text(g,lines[i],64,156+int(i)*32,672,19,Color(220,225,210));
             SeatUi::Button(g,Prev(),ModText::Tr("返回列表","List"),true,down==104);

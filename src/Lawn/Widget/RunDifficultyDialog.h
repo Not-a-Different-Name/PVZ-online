@@ -6,34 +6,38 @@
 #include "../System/PlayerInfo.h"
 #include "LawnDialog.h"
 #include "OnlineUiDraw.h"
+#include "RunPresetText.h"
 
 class RunDifficultyDialog : public LawnDialog
 {
     int mPressed = -1;
     bool mSaveFailed = false;
 
-    static const char* Label(int diff)
-    {
-        switch (diff)
-        {
-        case RunState::RUN_DIFF_EASY: return ModText::Tr("轻松 ×0.5", "Easy x0.5");
-        case RunState::RUN_DIFF_HIGH: return ModText::Tr("高压 ×2", "High x2");
-        default: return ModText::Tr("标准 ×1", "Standard x1");
-        }
-    }
-
-    static Rect ChoiceRect(int diff) { return Rect(40 + diff * 176, 154, 164, 46); }
+    static const char* Label(int tier) { return RunPresetText::Name(tier); }
+    static Rect ChoiceRect(int tier) { return Rect(24 + (tier - 1) * 134, 170, 126, 46); }
 
     void Choose(int diff)
     {
         if (!CanChoose(mApp)) return;
         RunState* run = mApp->GetRunState();
-        const int previous = run->mDiff;
-        run->mDiff = diff;
+        const auto previous = run->CurrentOptions();
+        const int oldDiff = run->mDiff;
+        const auto oldRules = run->mRules;
+        if (diff != oldRules.tier) run->ApplyPreset(diff);
         run->mNextDifficultyPending = false;
         if (!run->Save(mApp->mPlayerInfo->mId))
         {
-            run->mDiff = previous;
+            run->mDiff = oldDiff;
+            run->mRules = oldRules;
+            run->mScale = previous.scale;
+            run->mTempo = previous.tempo;
+            run->mZombotany = previous.plants;
+            run->mLadder = previous.ladder;
+            run->mZombieBuffMode = previous.boosts;
+            run->mSpeedTier = previous.speed;
+            run->mFirstWave = previous.first;
+            if (run->IsNewEndless()) run->mEndlessOptions = (run->mEndlessOptions & ~3) | previous.boss;
+            else if (!run->IsEndless()) run->mBossFlag = (run->mBossFlag & RunState::BOSS_FINALE) | previous.boss;
             run->mNextDifficultyPending = true;
             mSaveFailed = true;
             MarkDirty();
@@ -46,7 +50,7 @@ public:
     explicit RunDifficultyDialog(LawnApp* app)
         : LawnDialog(app, Dialogs::DIALOG_RUN_DIFFICULTY, true, "", "", "", Dialog::BUTTONS_NONE)
     {
-        LawnApp::CenterDialog(this, 596, 232);
+        LawnApp::CenterDialog(this, 710, 245);
     }
 
     static bool CanChoose(LawnApp* app)
@@ -82,21 +86,39 @@ public:
         SeatUi::Panel(g, Rect(0, 0, mWidth, mHeight));
         const auto heading = ModText::Tr("第 ", "Level ") + std::to_string(run->mLevelIndex + 1) +
             ModText::Tr(" 关难度", " difficulty");
-        SeatUi::Text(g, heading, 36, 72, 524, 28, Color(245, 230, 165), true);
-        const auto current = std::string(ModText::Tr("当前难度  ", "Current  ")) + Label(run->mDiff);
-        SeatUi::Text(g, current, 36, 105, 524, 20, Color(225, 225, 210), true);
+        SeatUi::Text(g, heading, 24, 47, 662, 28, Color(245, 230, 165), true);
+        const bool previewing = RunRules::Valid(mPressed) && mPressed != run->mRules.tier;
+        const auto current = std::string(previewing ? ModText::Tr("切换至  ", "Switch to  ") : ModText::Tr("当前难度  ", "Current  ")) + (previewing ? Label(mPressed) : run->mRules.tier ? Label(run->mRules.tier) : ModText::Tr("旧版设置","Legacy")) +
+            (run->mRules.overrides ? ModText::Tr(" · 保留自定义项"," / Custom options kept") : "") +
+            (run->RandomBuffs() ? ModText::Tr(" · 随机模式"," / Random mode") : "");
+        SeatUi::Text(g, current, 24, 85, 662, 20, Color(225, 225, 210), true);
         if (mSaveFailed)
             SeatUi::Text(g, ModText::Tr("保存失败，请检查存储空间后重试。", "Save failed. Check storage and retry."),
-                36, 132, 524, 17, Color(255, 180, 135), true);
-        for (int diff = RunState::RUN_DIFF_EASY; diff <= RunState::RUN_DIFF_HIGH; ++diff)
-            SeatUi::Button(g, ChoiceRect(diff), Label(diff), true, diff == mPressed, diff == run->mDiff);
+                24, 119, 662, 17, Color(255, 180, 135), true);
+        else {
+            const int preview = RunRules::Valid(mPressed) ? mPressed : run->mRules.tier;
+            if (preview) {
+                auto values = RunRules::Defaults(preview, run->IsEndless());
+                values.Keep(run->CurrentOptions(), run->mRules.overrides);
+                const auto summary = std::string(ModText::Tr("首波 ","First wave ")) +
+                    std::to_string(values.first == 1 ? 18 : values.first == 2 ? 60 : 30) +
+                    ModText::Tr(" 秒 · 每阶段强化 ","s / Boosts per stage ") + std::to_string(values.boosts) +
+                    ModText::Tr(" · 移速成长 "," / Speed ") + (values.speed == 1 ? "+3%" : values.speed == 2 ? "+5%" : "0%");
+                SeatUi::Text(g, summary, 24, 120, 662, 17, Color(231,213,168), true);
+            } else SeatUi::Button(g, Rect(223,112,264,42), ModText::Tr("沿用旧版设置","Keep legacy settings"),true,mPressed==0,false);
+        }
+        for (int diff = RunRules::CASUAL; diff <= RunRules::NIGHTMARE; ++diff)
+            SeatUi::Button(g, ChoiceRect(diff), Label(diff), true, diff == mPressed, diff == run->mRules.tier);
     }
 
     void MouseDown(int x, int y, int clicks) override
     {
         mPressed = -1;
+        const auto* run = mApp->GetRunState();
+        if (run && !run->mRules.tier && !mSaveFailed && clicks > 0 && clicks != 3 && Rect(223,112,264,42).Contains(x,y))
+            mPressed = 0;
         if (clicks > 0 && clicks != 3)
-            for (int diff = RunState::RUN_DIFF_EASY; diff <= RunState::RUN_DIFF_HIGH; ++diff)
+            for (int diff = RunRules::CASUAL; diff <= RunRules::NIGHTMARE; ++diff)
                 if (ChoiceRect(diff).Contains(x, y)) mPressed = diff;
         MarkDirty();
     }
@@ -106,13 +128,14 @@ public:
         const int pressed = mPressed;
         mPressed = -1;
         MarkDirty();
-        if (clicks != 3 && pressed >= 0 && ChoiceRect(pressed).Contains(x, y))
+        if (clicks != 3 && pressed == 0 && Rect(223,112,264,42).Contains(x,y)) Choose(0);
+        else if (clicks != 3 && pressed > 0 && ChoiceRect(pressed).Contains(x, y))
             Choose(pressed);
     }
 
     void KeyDown(KeyCode key) override
     {
         if (key == KEYCODE_ESCAPE || key == KEYCODE_RETURN)
-            if (const RunState* run = mApp->GetRunState()) Choose(run->mDiff);
+            if (const RunState* run = mApp->GetRunState()) Choose(run->mRules.tier);
     }
 };

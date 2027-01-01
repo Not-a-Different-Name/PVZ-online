@@ -31,6 +31,9 @@
 #include "Run/RunWaveHitPacking.h"
 #include "Run/RunBuffs.h"
 #include "Run/RunPlantTraits.h"
+#include "Run/RunSpeciesRuntime.h"
+#include "../PvzpLib/Definition.h"
+
 #include "../LawnApp.h"
 #include "../Resources.h"
 #include "../GameConstants.h"
@@ -55,8 +58,28 @@ constinit const ProjectileDefinition gProjectileDefinition[] = {
 	{ .mProjectileType = ProjectileType::PROJECTILE_KERNEL, .mImageRow = 0, .mDamage = 20 },
 	{ .mProjectileType = ProjectileType::PROJECTILE_COBBIG, .mImageRow = 0, .mDamage = 300 },
 	{ .mProjectileType = ProjectileType::PROJECTILE_BUTTER, .mImageRow = 0, .mDamage = 40 },
-	{ .mProjectileType = ProjectileType::PROJECTILE_ZOMBIE_PEA, .mImageRow = 0, .mDamage = 20 }
+	{ .mProjectileType = ProjectileType::PROJECTILE_ZOMBIE_PEA, .mImageRow = 0, .mDamage = 20 },
+	{ .mProjectileType = ProjectileType::PROJECTILE_GIANT_RV, .mImageRow = 0, .mDamage = 0 }
 };
+
+// A Peashooter's saved damage override is the damage of its ordinary pea.
+// Use its ratio for both sprite and torch conversion, even after a kill or lane change.
+static float CrowdPeaScale(const Projectile* shot)
+{
+    if (shot->mRunSourceSeed != SEED_PEASHOOTER || shot->mRunCrystalDamage <= 0 ||
+        (shot->mProjectileType != PROJECTILE_PEA && shot->mProjectileType != PROJECTILE_FIREBALL))
+        return 1.0f;
+    return float(shot->mRunCrystalDamage) / gProjectileDefinition[PROJECTILE_PEA].mDamage;
+}
+
+static Rect CrowdPeaRect(const Projectile* shot, Rect box)
+{
+    const float scale = CrowdPeaScale(shot);
+    if (scale == 1.0f) return box;
+    const int width = int(box.mWidth * scale + 0.5f);
+    const int height = int(box.mHeight * scale + 0.5f);
+    return Rect(box.mX - (width - box.mWidth) / 2, box.mY - (height - box.mHeight) / 2, width, height);
+}
 
 static int KindlingFireballDamage(const Projectile* shot, int theBaseDamage)
 {
@@ -569,7 +592,7 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 
 	// @pvz-online: 闯关 buff「火力」：基数先放大，后面的溅射上限/递减换算全从它推，
 	// 比例关系保持不变（非闯关局 RunBuffMul 恒为 1.0，取整后与原值一致）。
-	int aOriginalDamage = (int)(aProjectileDef.mDamage * mApp->RunBuffMul(RUN_BUFF_FIREPOWER) + 0.5f);
+	int aOriginalDamage = (int)(aProjectileDef.mDamage * CrowdPeaScale(this) * mApp->RunBuffMul(RUN_BUFF_FIREPOWER) + 0.5f);
 	// @pvz-online: 单株升级「Kindling」（火炬树桩）：火弹再乘单株乘数（helper 注释），
 	// 后面的溅射 1/3 递减与上限换算都从放大后的基数推，比例不变。
 	aOriginalDamage = KindlingFireballDamage(this, aOriginalDamage);
@@ -1129,7 +1152,9 @@ void Projectile::DoImpact(Zombie* theZombie)
 	{
 		unsigned int aDamageFlags = GetDamageFlags(theZombie);
 		// @pvz-online: 闯关 buff「火力」：单体命中伤害按倍率放大（溅射那条同上，在 DoSplashDamage 里）。
-		int aDamage = (int)((mRunCrystalDamage > 0 ? mRunCrystalDamage : GetProjectileDef().mDamage) * mApp->RunBuffMul(RUN_BUFF_FIREPOWER) + 0.5f);
+		const float baseDamage = mRunSourceSeed == SEED_PEASHOOTER ? GetProjectileDef().mDamage * CrowdPeaScale(this)
+            : float(mRunCrystalDamage > 0 ? mRunCrystalDamage : GetProjectileDef().mDamage);
+        int aDamage = int(baseDamage * mApp->RunBuffMul(RUN_BUFF_FIREPOWER) + 0.5f);
 		// @pvz-online: 单株升级「Kindling」（火炬树桩）：火弹打抗火僵尸（投石车/冰车等
 		// IsSplashDamage 为假）走这条单发路径，同样乘（helper 注释）。
 		aDamage = KindlingFireballDamage(this, aDamage);
@@ -1322,8 +1347,137 @@ void Projectile::DoImpact(Zombie* theZombie)
 	Die();
 }
 
+// The RV belongs to the board once released. Its trajectory, target and
+// one-shot impact survive the thrower's death, save/load and spectator frames.
+namespace RunSpeciesRuntime {
+
+static bool ValidRVTarget(Board* board, float col, int row)
+{
+    return col >= 0 && col <= 2 && row >= 0 && row <= (board->StageHas6Rows() ? 4 : 3);
+}
+
+static void PositionRV(Projectile* rv, int tick)
+{
+    const int remaining = RV_FLIGHT_TICKS - tick;
+    const int col = int(rv->mCobTargetX) + 1, row = rv->mCobTargetRow;
+    rv->mPosX = rv->mBoard->GridToPixelX(col, row) + 40 - rv->mVelX * remaining;
+    rv->mPosY = rv->mBoard->GridToPixelY(col, row+1) - 6 - rv->mVelY * remaining;
+    rv->mPosZ = -0.5f * rv->mAccZ * tick * remaining;
+    rv->mX = int(rv->mPosX);
+    rv->mY = int(rv->mPosY + rv->mPosZ);
+    rv->mRotation = -0.38f + (rv->mBoard->StageHasRoof() ? 0.625f : 0.38f) * tick / RV_FLIGHT_TICKS;
+}
+
+bool SpawnRV(Board* board, int col, int row, int startX, int startY, int age)
+{
+    if (!ValidRVTarget(board, float(col), row) || age < 0 || age >= RV_FLIGHT_TICKS + RV_IMPACT_TICKS)
+        return false;
+    Projectile* rv = board->AddProjectile(startX, startY,
+        Board::MakeRenderOrder(RENDER_LAYER_PROJECTILE, row + 1, 1), row, PROJECTILE_GIANT_RV);
+    if (!rv) return false;
+    // Store the top-left target tile in the projectile's existing target fields.
+    rv->mCobTargetX = float(col);
+    rv->mCobTargetRow = row;
+    const int endX = board->GridToPixelX(col + 1, row) + 40;
+    const int endY = board->GridToPixelY(col + 1, row + 1) - 6;
+    rv->mVelX = (endX - rv->mPosX) / RV_FLIGHT_TICKS;
+    rv->mVelY = (endY - rv->mPosY) / RV_FLIGHT_TICKS;
+    // Shallow arc in the top lane so the RV stays visible below the seed bank.
+    const float height = std::clamp((startY + endY) * 0.5f - 128.0f, 24.0f, 118.0f);
+    rv->mAccZ = 8.0f * height / (RV_FLIGHT_TICKS * RV_FLIGHT_TICKS);
+    rv->mProjectileAge = age;
+    // Restoring a post-impact spectator frame must not crush a tile twice.
+    PositionRV(rv, (std::min)(age, RV_FLIGHT_TICKS));
+    return true;
+}
+
+void LandRV(Board* board, int col, int row)
+{
+    Plant* plant = nullptr;
+    while (board->IteratePlants(plant)) {
+        if (!plant->mDead && plant->mRow >= row && plant->mRow <= row + 1 &&
+            plant->mPlantCol >= col && plant->mPlantCol <= col + 2)
+            plant->Squish();
+    }
+    board->ShakeBoard(1, 2);
+    board->mApp->PlaySample(SOUND_RVTHROW);
+}
+
+static void UpdateRV(Projectile* rv)
+{
+    if (rv->mDead || rv->mApp->mGameScene != SCENE_PLAYING) return;
+    Board* board = rv->mBoard;
+    const int row = rv->mCobTargetRow;
+    if (!ValidRVTarget(board, rv->mCobTargetX, row)) {
+        rv->Die();
+        return;
+    }
+    const int age = ++rv->mProjectileAge;
+    if (age <= RV_FLIGHT_TICKS) {
+        PositionRV(rv, age);
+        if (age == RV_FLIGHT_TICKS) LandRV(board, int(rv->mCobTargetX), row);
+    } else if (age >= RV_FLIGHT_TICKS + RV_IMPACT_TICKS) {
+        rv->Die();
+    }
+}
+
+static void DrawRV(Projectile* rv, Graphics* g)
+{
+    Board* board = rv->mBoard;
+    const int age = rv->mProjectileAge, row = rv->mCobTargetRow;
+    if (!ValidRVTarget(board, rv->mCobTargetX, row)) return;
+    const int col = int(rv->mCobTargetX);
+    if (age < RV_FLIGHT_TICKS) {
+        // Mark the six actual cells, including the steps on the roof.
+        const Color old = g->GetColor();
+        const int height = board->GridToPixelY(col,row+1) - board->GridToPixelY(col,row);
+        for (int x=col; x<=col+2; ++x) {
+            const int left = board->GridToPixelX(x,row) - rv->mX;
+            const int top = board->GridToPixelY(x,row) - rv->mY;
+            g->SetColor(Color(170, 36, 10, 32 + age * 40 / RV_FLIGHT_TICKS));
+            g->FillRect(left+1, top, 78, 2*height);
+            g->SetColor(Color(255, 147, 50, 205));
+            g->FillRect(left+1, top, 78, 3);
+            g->FillRect(left+1, top+2*height-3, 78, 3);
+            if (x != col+1) g->FillRect(left+(x == col ? 1 : 76), top, 3, 2*height);
+            if (x > col && board->StageHasRoof()) {
+                const int step = board->GridToPixelY(x-1,row) - board->GridToPixelY(x,row);
+                g->FillRect(left-1, top, 3, step+3);
+                g->FillRect(left-1, top+2*height-3, 3, step+3);
+            }
+        }
+        g->SetColor(old);
+    }
+    // Use the same resource manager keys as the boss reanimation. It owns
+    // these textures and releases them with the rest of the game resources.
+    Image* body = nullptr;
+    Image* wheel = nullptr;
+    DefinitionLoadImage(&body, "IMAGE_REANIM_ZOMBIE_BOSS_RV");
+    DefinitionLoadImage(&wheel, "IMAGE_REANIM_ZOMBIE_BOSS_RVWHEEL");
+    const float scale = age < RV_FLIGHT_TICKS ? 0.48f + 0.36f * age / RV_FLIGHT_TICKS : 0.84f;
+    const int alpha = age < RV_FLIGHT_TICKS ? 255 :
+        255 * (RV_FLIGHT_TICKS + RV_IMPACT_TICKS - age) / RV_IMPACT_TICKS;
+    const float angle = rv->mRotation;
+    const float cx = rv->mPosX + board->mX, cy = rv->mPosY + rv->mPosZ + board->mY;
+    auto draw = [&](Image* image, float dx, float dy, float spin) {
+        if (!image) return;
+        const float x = cx + scale * (dx * cosf(angle) + dy * sinf(angle));
+        const float y = cy + scale * (dy * cosf(angle) - dx * sinf(angle));
+        SexyTransform2D matrix;
+        PvzpScaleRotateTransformMatrix(matrix, x, y, angle + spin, scale, scale);
+        PvzpBltMatrix(g, image, matrix, g->mClipRect, Color(255, 255, 255, alpha),
+            g->mDrawMode, Rect(0, 0, image->GetWidth(), image->GetHeight()));
+    };
+    const float spin = age < RV_FLIGHT_TICKS ? age * 0.18f : RV_FLIGHT_TICKS * 0.18f;
+    draw(wheel, -96, 76, spin);
+    draw(wheel, 57, 76, spin);
+    draw(body, 0, 0, 0);
+}
+}
+
 void Projectile::Update()
 {
+    if (mProjectileType == PROJECTILE_GIANT_RV) { RunSpeciesRuntime::UpdateRV(this); return; }
     DamageStats::Source aDamageSource(mApp->mDamageStats, true);
     TeamAttackContext::SeedScope sourceSeed(mRunSourceSeed);
     RunImitation::Scope copy(mApp->GetRunState(), mRunSourceSeed, mRunImitationForm);
@@ -1373,6 +1527,7 @@ void Projectile::Update()
 
 void Projectile::Draw(Graphics* g)
 {
+    if (mProjectileType == PROJECTILE_GIANT_RV) { RunSpeciesRuntime::DrawRV(this, g); return; }
     if (mRunLaunchDelay > 0) return;
     if (mRunIceWave)
     {
@@ -1458,6 +1613,7 @@ void Projectile::Draw(Graphics* g)
 	}
 
     if (mRunHuntHitsLeft > 0) aScale *= 1.7f;
+    aScale *= CrowdPeaScale(this);
 	bool aMirror = false;
 	if (mMotionType == ProjectileMotion::MOTION_BEE_BACKWARDS)
 	{
@@ -1497,6 +1653,7 @@ void Projectile::Draw(Graphics* g)
 
 void Projectile::DrawShadow(Graphics* g)
 {
+    if (mProjectileType == PROJECTILE_GIANT_RV) { return; }
     if (mRunLaunchDelay > 0 || mRunIceWave) return;
 	int aCelCol = 0;
 	float aScale = 1.0f;
@@ -1598,7 +1755,7 @@ Rect Projectile::GetProjectileRect()
 		mProjectileType == ProjectileType::PROJECTILE_SNOWPEA ||
 		mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_PEA)
 	{
-		return Rect(mX - 15, mY, mWidth + 15, mHeight);
+		return CrowdPeaRect(this, Rect(mX - 15, mY, mWidth + 15, mHeight));
 	}
 	else if (mProjectileType == ProjectileType::PROJECTILE_COBBIG)
 	{
@@ -1610,7 +1767,7 @@ Rect Projectile::GetProjectileRect()
 	}
 	else if (mProjectileType == ProjectileType::PROJECTILE_FIREBALL)
 	{
-		return Rect(mX, mY, mWidth - 10, mHeight);
+		return CrowdPeaRect(this, Rect(mX, mY, mWidth - 10, mHeight));
 	}
 	else if (mProjectileType == ProjectileType::PROJECTILE_SPIKE)
 	{
@@ -1631,15 +1788,18 @@ void Projectile::ConvertToFireball(int theGridX)
 	mHitTorchwoodGridX = theGridX;
 	mApp->PlayFoley(FoleyType::FOLEY_FIREPEA);
 
-	float aOffsetX = -25.0f;
-	float aOffsetY = -25.0f;
+    const float scale = CrowdPeaScale(this);
+    float aOffsetX = 15.0f - 40.0f * scale;
+    float aOffsetY = 15.0f - 40.0f * scale;
 	Reanimation* aFirePeaReanim = mApp->AddReanimation(0.0f, 0.0f, 0, ReanimationType::REANIM_FIRE_PEA);
 	if (!aFirePeaReanim) return; // Damage/type conversion above still takes effect.
 	if (mMotionType == ProjectileMotion::MOTION_BACKWARDS)
 	{
-		aFirePeaReanim->OverrideScale(-1.0f, 1.0f);
-		aOffsetX += 80.0f;
-	}
+        aFirePeaReanim->OverrideScale(-scale, scale);
+        aOffsetX += 80.0f * scale;
+    }
+    else if (scale != 1.0f)
+        aFirePeaReanim->OverrideScale(scale, scale);
 
 	aFirePeaReanim->SetPosition(mPosX + aOffsetX, mPosY + aOffsetY);
 	aFirePeaReanim->mLoopType = ReanimLoopType::REANIM_LOOP;

@@ -275,12 +275,15 @@ Plant::Plant()
 
 // @pvz-online: 「Nut Bowling」扩展表词条：坚果变保龄球。IsWallnutBowlingLevel 在闯关模式
 // 恒 false（它驱动档案关型判定副作用，不能翻），各行为点按本词条单独放行；模仿者解析到本株。
-static bool IsBowlingNut(const Plant* thePlant)
+static SeedType BowlingSeed(const Plant* plant)
 {
-    SeedType aType = thePlant->mSeedType;
-    if (aType == SeedType::SEED_IMITATER && thePlant->mImitaterType != SeedType::SEED_NONE)
-        aType = thePlant->mImitaterType;
-    return thePlant->mBoard && thePlant->mIsOnBoard && RunPlantTraits::RollingBowling(thePlant->mApp, aType);
+    return plant->mSeedType == SEED_IMITATER && plant->mImitaterType != SEED_NONE
+        ? plant->mImitaterType : plant->mSeedType;
+}
+
+static bool IsBowlingNut(const Plant* plant)
+{
+    return plant->mBoard && plant->mIsOnBoard && RunPlantTraits::RollingBowling(plant->mApp, BowlingSeed(plant));
 }
 
 void Plant::PlantInitialize(int theGridX, int theGridY, SeedType theSeedType, SeedType theImitaterType)
@@ -957,7 +960,7 @@ bool Plant::IsSpiky()
 	return mSeedType == SeedType::SEED_SPIKEWEED || mSeedType == SeedType::SEED_SPIKEROCK || IsLandKelp();
 }
 
-// @pvz-online: 「emotional damage」（2026-10-15 用户定案）的条件判定：周围 8 格
+// @pvz-online: 「嘉豪菇」的条件判定：周围 8 格
 //（3×3 减自身）没有其他非承载植物。即时判定口径（用户拍板）：每发
 // 雾爆各自查，种上/铲掉的下一发即刻生效；同帧同态下整轮四发结果一致。
 static bool GloomIsLonely(Plant* thePlant)
@@ -977,15 +980,28 @@ static bool GloomIsLonely(Plant* thePlant)
 }
 
 
+// Damage, healing and the cone follow the same live condition.
+bool RunStacking::JiahaoActive(Plant* plant)
+{
+    if (plant->mSeedType != SEED_GLOOMSHROOM || !plant->mBoard || !plant->IsOnBoard()) return false;
+    // The health overlay runs outside Plant::Draw, also for Complete Imitation.
+    RunImitation::Scope copy(plant->mApp->GetRunState(), plant->mSeedType, plant->mRunImitationForm);
+    return plant->mApp->RunExtraBuffCount(RUN_BUFF2_EMO_DAMAGE) > 0 && GloomIsLonely(plant);
+}
+
 void Plant::DoRowAreaDamage(int theDamage, unsigned int theDamageFlags)
 {
     RunImitation::Scope copy(mApp->GetRunState(), mSeedType == SEED_IMITATER ? mImitaterType : mSeedType, mRunImitationForm);
+    const bool jiahao = RunStacking::JiahaoActive(this);
+    if (jiahao) theDamage *= 4;
+    // The core matches the original horizontal hitbox and adjacent-row gate.
+    const Rect gloomCore(mX - 80, mY - 80, 240, 240);
+    const int extraRows = mSeedType == SEED_GLOOMSHROOM ? mApp->RunPlantUpgradeCount(SEED_GLOOMSHROOM) : 0;
     // @pvz-online: both normal volleys and Continuous Fumes pass this damage entrance once.
     if (mSeedType == SeedType::SEED_FUMESHROOM || mSeedType == SeedType::SEED_GLOOMSHROOM)
         theDamage = static_cast<int>(theDamage * (1.0f + 0.35f * mApp->RunExtraBuffCount(RUN_BUFF2_SHARED_FUMES)) + 0.5f);
     int aDamageRangeFlags = GetDamageRangeFlags(PlantWeapon::WEAPON_PRIMARY);
     Rect aAttackRect = GetPlantAttackRect(PlantWeapon::WEAPON_PRIMARY);
-    bool anEmoHeal = mSeedType == SEED_GLOOMSHROOM && mApp->RunExtraBuffCount(RUN_BUFF2_EMO_DAMAGE) > 0 && GloomIsLonely(this);
 
     Zombie* aZombie = nullptr;
     while (mBoard->IterateZombies(aZombie))
@@ -995,8 +1011,7 @@ void Plant::DoRowAreaDamage(int theDamage, unsigned int theDamageFlags)
         {
             // @pvz-online: 闯关「Gloom」（忧郁菇，批 14）：光环的纵向行差随层数一齐外扩
             // （±(1+层)），与 GetPlantAttackRect 的矩形同步——不然矩形扩了、行差还卡三行。
-            int aGloomRows = mApp->RunPlantUpgradeCount(SeedType::SEED_GLOOMSHROOM);
-            if (aDiffY < -1 - aGloomRows || aDiffY > 1 + aGloomRows)
+            if (aDiffY < -1 - extraRows || aDiffY > 1 + extraRows)
                 continue;
         }
         else if (aDiffY)
@@ -1007,7 +1022,9 @@ void Plant::DoRowAreaDamage(int theDamage, unsigned int theDamageFlags)
             Rect aZombieRect = aZombie->GetZombieRect();
             if (GetRectOverlap(aAttackRect, aZombieRect) > 0)
             {
-                int aDamage = theDamage;
+                const bool outerRing = extraRows > 0 &&
+                    (aDiffY < -1 || aDiffY > 1 || GetRectOverlap(gloomCore, aZombieRect) <= 0);
+                int aDamage = outerRing ? int((int64_t(theDamage) * 3 + 2) / 5) : theDamage;
                 if ((aZombie->mZombieType == ZombieType::ZOMBIE_ZAMBONI || aZombie->mZombieType == ZombieType::ZOMBIE_CATAPULT) &&
                     (TestBit(theDamageFlags, DamageFlags::DAMAGE_SPIKE)))
                 {
@@ -1028,9 +1045,9 @@ void Plant::DoRowAreaDamage(int theDamage, unsigned int theDamageFlags)
                 aZombie->TakeDamage(aDamage, theDamageFlags);
                 mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
 
-                // @pvz-online: 「emotional damage」命中回血：每命中一只回 4% 最大生命
+                // @pvz-online: 「嘉豪菇」命中回血：每命中一只回 4% 最大生命
                 //（耐砸改版后 1000 血 = 每次 +40），钳满血为止、无每轮封顶。
-                if (anEmoHeal)
+                if (jiahao)
                 {
                     mPlantHealth = std::min(mPlantMaxHealth, mPlantHealth + mPlantMaxHealth / 25);
                 }
@@ -2004,8 +2021,39 @@ void Plant::UpdateTorchwood()
 	}
 }
 
+// Tall-nut never uses Squash's repeat counter. Keep its armed state in the
+// existing saved/observed field, including time spent waiting for a target.
+static constexpr int TALL_SLAM_ARMED = -2;
+static bool TallSlamActive(const Plant* plant)
+{
+    return plant->mSeedType == SEED_TALLNUT && plant->mSquashSmashesLeft == TALL_SLAM_ARMED;
+}
+
 void Plant::DoSquashDamage()
 {
+    if (TallSlamActive(this))
+    {
+        // Use the landing tile, not the original planting column. A target
+        // belongs to one column by the centre of its hitbox, even on roofs.
+        if (mPlantHealth <= 0) return;
+        const int damage = mPlantHealth;
+        const int col = mBoard->PixelToGridXKeepOnBoard(mX + mWidth / 2, mY);
+        const int left = mBoard->GridToPixelX(col, mRow) - 80;
+        Zombie* enemy = nullptr;
+        while (mBoard->IterateZombies(enemy))
+        {
+            const bool boss = enemy->mZombieType == ZOMBIE_BOSS;
+            if ((!boss && (enemy->mRow < mRow - 1 || enemy->mRow > mRow + 1)) ||
+                !enemy->EffectedByDamage(13U)) continue;
+            const Rect hit = enemy->GetZombieRect();
+            const int center = hit.mX + hit.mWidth / 2;
+            if (boss ? (hit.mX < left + 240 && hit.mX + hit.mWidth > left) :
+                       (center >= left && center < left + 240))
+                enemy->TakeDamage(damage, 18U);
+        }
+        return;
+    }
+
     int aDamageRangeFlags = GetDamageRangeFlags(PlantWeapon::WEAPON_PRIMARY);
     Rect aAttackRect = GetPlantAttackRect(PlantWeapon::WEAPON_PRIMARY);
 
@@ -2030,15 +2078,15 @@ void Plant::DoSquashDamage()
 
 Zombie* Plant::FindSquashTarget()
 {
-    int aDamageRangeFlags = GetDamageRangeFlags(PlantWeapon::WEAPON_PRIMARY);
-    Rect aAttackRect = GetPlantAttackRect(PlantWeapon::WEAPON_PRIMARY);
+    int aDamageRangeFlags = TallSlamActive(this) ? 13 : GetDamageRangeFlags(PlantWeapon::WEAPON_PRIMARY);
+    Rect aAttackRect = TallSlamActive(this) ? Rect(mX + 20, mY, mWidth - 35, mHeight) : GetPlantAttackRect(PlantWeapon::WEAPON_PRIMARY);
 
     int aClosestRange = 0;
     Zombie* aClosestZombie = nullptr;
 
     // @pvz-online: 第二 buff「Leap Shock」飞跃震击（窝瓜 #17，docs/06 §8.6，2★ cap2）：
     // 持条时相邻行（±1）的僵尸也纳入索敌（基线只有本行 + 巨人特例）。
-    int aLeapStacks = mApp->RunPlantBuff2Count(SeedType::SEED_SQUASH);
+    int aLeapStacks = TallSlamActive(this) ? 0 : mApp->RunPlantBuff2Count(SeedType::SEED_SQUASH);
 
     Zombie* aZombie = nullptr;
     while (mBoard->IterateZombies(aZombie))
@@ -2093,6 +2141,7 @@ Zombie* Plant::FindSquashTarget()
 
 void Plant::UpdateSquash()
 {
+    const bool slam = TallSlamActive(this);
     Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
     (void)aBodyReanim; // unused in Release mode
     PVZP_ASSERT(aBodyReanim);
@@ -2108,15 +2157,16 @@ void Plant::UpdateSquash()
             // 总砸击数 = (1+2×老条层) × 2^新层（与老条加算叠乘，只可选 2 层），余额即再 -1；
             // 锁定到相邻行目标时整株改行（后续落点 Y / 溅伤判定 / 水池判定全按 mRow 自动跟随），
             // 巨人特例（跨行锁定）不改行，基线行为原样。
-            if (mSquashSmashesLeft < 0)
+            if (!slam && mSquashSmashesLeft < 0)
                 mSquashSmashesLeft = (int)((1 + 2 * mApp->RunPlantUpgradeCount(SeedType::SEED_SQUASH)) * mApp->RunPlantBuff2Mul(SeedType::SEED_SQUASH) + 0.5f) - 1;
             if (aZombie->mRow != mRow && aZombie->mZombieType != ZombieType::ZOMBIE_BOSS)
                 mRow = aZombie->mRow;
             mTargetZombieID = mBoard->ZombieGetID(aZombie);
             mTargetX = aZombie->ZombieTargetLeadX(0.0f) - mWidth / 2;
+            if (slam) mTargetX = std::clamp(mTargetX, mBoard->GridToPixelX(0, mRow), mBoard->GridToPixelX(8, mRow));
             mState = PlantState::STATE_SQUASH_LOOK;
             mStateCountdown = 80;
-            PlayBodyReanim(mTargetX < mX ? "anim_lookleft" : "anim_lookright", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 10, 24.0f);
+            if (!slam) PlayBodyReanim(mTargetX < mX ? "anim_lookleft" : "anim_lookright", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 10, 24.0f);
             mApp->PlayFoley(FoleyType::FOLEY_SQUASH_HMM);
         }
     }
@@ -2124,7 +2174,7 @@ void Plant::UpdateSquash()
     {
         if (mStateCountdown <= 0)
         {
-            PlayBodyReanim("anim_jumpup", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 20, 24.0f);
+            if (!slam) PlayBodyReanim("anim_jumpup", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 20, 24.0f);
             mState = PlantState::STATE_SQUASH_PRE_LAUNCH;
             mStateCountdown = 30;
         }
@@ -2145,6 +2195,7 @@ void Plant::UpdateSquash()
 
             // @pvz-online: 窝瓜多砸（批八）：记下本次起跳点——首跳 = 种植格（此刻 mX/mY
             // 未动过）、后续跳 = 上次落点；RISING 插值起点改用它（原写死种植格）。
+            if (slam) mTargetX = std::clamp(mTargetX, mBoard->GridToPixelX(0, mRow), mBoard->GridToPixelX(8, mRow));
             mSquashFromX = mX;
             mSquashFromY = mY;
 
@@ -2155,7 +2206,7 @@ void Plant::UpdateSquash()
     }
     else
     {
-        int aTargetCol = mBoard->PixelToGridXKeepOnBoard(mTargetX, mY);
+        int aTargetCol = mBoard->PixelToGridXKeepOnBoard(mTargetX + (slam ? mWidth / 2 : 0), mY);
         int aDestY = mBoard->GridToPixelY(aTargetCol, mRow) + 8;
 
         if (mState == PlantState::STATE_SQUASH_RISING)
@@ -2165,7 +2216,7 @@ void Plant::UpdateSquash()
 
             if (mStateCountdown == 0)
             {
-                PlayBodyReanim("anim_jumpdown", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 60.0f);
+                if (!slam) PlayBodyReanim("anim_jumpdown", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 60.0f);
                 mState = PlantState::STATE_SQUASH_FALLING;
                 mStateCountdown = 10;
             }
@@ -2192,9 +2243,9 @@ void Plant::UpdateSquash()
                 else
                 {
                     mState = PlantState::STATE_SQUASH_DONE_FALLING;
-                    mStateCountdown = 100;
+                    mStateCountdown = slam ? 24 : 100;
 
-                    mBoard->ShakeBoard(1, 4);
+                    mBoard->ShakeBoard(1, slam ? 6 : 4);
                     mApp->PlayFoley(FoleyType::FOLEY_THUMP);
                     float aOffsetY = mBoard->StageHasRoof() ? 69.0f : 80.0f;
                     mApp->AddPvzpParticle(mX + 40, mY + aOffsetY, mRenderOrder + 4, ParticleEffect::PARTICLE_DUST_SQUASH);
@@ -3122,7 +3173,7 @@ void Plant::Squish()
 		}
 	}
 
-	if (mSeedType == SeedType::SEED_SQUASH && mState != PlantState::STATE_NOTREADY)
+	if ((mSeedType == SeedType::SEED_SQUASH || TallSlamActive(this)) && mState != PlantState::STATE_NOTREADY)
 		return;
 
 	mRenderOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_GRAVE_STONE, mRow, 8);
@@ -3145,11 +3196,17 @@ void Plant::Squish()
 
 void Plant::UpdateBowling()
 {
-    const bool allBowling = RunPlantTraits::AllBowling(mApp, mSeedType);
+    const SeedType seed = BowlingSeed(this);
+    const bool allBowling = RunPlantTraits::AllBowling(mApp, seed);
+    // An existing, not-yet-morphed Imitater has no rolling ground track.
+    const bool fixedSpeed = allBowling || mSeedType == SEED_IMITATER;
+    const bool vertical = mApp->mGameMode == GAMEMODE_ADVENTURE &&
+        mApp->RunExtraBuffCount(RUN_BUFF2_VERTICAL_BOWLING) > 0;
+    const bool changingRows = mState == STATE_BOWLING_UP || mState == STATE_BOWLING_DOWN;
     const int lastRow = mBoard->StageHasPool() ? 5 : 4;
     const int previousX = mX;
 	Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
-    if (!allBowling && mSeedType == SEED_CABBAGEPULT && RunPlantTraits::BowlingCabbage(mApp))
+    if (!vertical && !fixedSpeed && seed == SEED_CABBAGEPULT && RunPlantTraits::BowlingCabbage(mApp))
     {
         // This cabbage-only slot owns a hidden motion track, never the visible body.
         aBodyReanim = mApp->ReanimationTryToGet(mHeadReanimID3);
@@ -3163,12 +3220,25 @@ void Plant::UpdateBowling()
         }
         aBodyReanim->Update();
     }
-    if (allBowling)
+    if (vertical)
+    {
+        // A ball already bouncing horizontally when the buff is picked also
+        // gets a full 10 seconds. Saved vertical balls retain their timer.
+        const int columnX = mBoard->GridToPixelX(mPlantCol, mRow);
+        if (!changingRows || mX != columnX) mDisappearCountdown = 1000;
+        if (--mDisappearCountdown <= 0)
+        {
+            Die();
+            return;
+        }
+        mX = columnX;
+    }
+    else if (fixedSpeed)
         mX += 3;
     else if (aBodyReanim && aBodyReanim->TrackExists("_ground"))
 	{
 		float aSpeed = aBodyReanim->GetTrackVelocity("_ground");
-		if (mSeedType == SeedType::SEED_GIANT_WALLNUT)
+		if (seed == SeedType::SEED_GIANT_WALLNUT)
 		{
 			aSpeed *= 2;
 		}
@@ -3182,22 +3252,25 @@ void Plant::UpdateBowling()
         return;
     }
 
-    int laneY = mBoard->GridToPixelY(0, mRow);
-    if (mBoard->StageHasRoof())
+    int laneY = mBoard->GridToPixelY(vertical ? mPlantCol : 0, mRow);
+    if (!vertical && mBoard->StageHasRoof())
     {
         const int slopeEnd = mBoard->GridToPixelX(5, mRow);
         const auto slope = [slopeEnd](int x) { return (std::max(0, slopeEnd - x) + 2) / 4; };
         mY += slope(mX) - slope(previousX);
         laneY = mBoard->GridToPixelY(5, mRow) + slope(mX);
     }
-    if (allBowling && mState != STATE_BOWLING_UP && mState != STATE_BOWLING_DOWN)
+    if ((vertical || fixedSpeed) && !changingRows)
         mY = laneY; // Mushroom spawn jitter must not leave a rolling ball off its collision lane.
-    else if (mState == STATE_BOWLING_UP || mState == STATE_BOWLING_DOWN)
+    else if (changingRows)
         mY += std::clamp(laneY - mY, -2, 2);
-    if (std::abs(laneY - mY) > 2)
+    // A vertical ball hits once on reaching each lane, then immediately targets the next.
+    if (std::abs(laneY - mY) > (vertical ? 0 : 2))
         return;
 
     PlantState aNewState = mState;
+    if (vertical && !changingRows)
+        aNewState = mRow == 0 ? STATE_BOWLING_DOWN : STATE_BOWLING_UP;
 	if (mState == PlantState::STATE_BOWLING_UP && mRow <= 0)
 	{
 		aNewState = PlantState::STATE_BOWLING_DOWN;
@@ -3208,7 +3281,7 @@ void Plant::UpdateBowling()
 	}
 
 	Zombie* aZombie = nullptr;
-    if (allBowling)
+    if (vertical || fixedSpeed)
     {
         const Rect ball(mX, mY, mWidth - 20, mHeight);
         Zombie* candidate = nullptr;
@@ -3223,31 +3296,32 @@ void Plant::UpdateBowling()
     }
     else
         aZombie = FindTargetZombie(mRow, PlantWeapon::WEAPON_PRIMARY);
-	if (aZombie)
-	{
-		int aPosX = mX + mWidth / 2;
-		int aPosY = mY + mHeight / 2;
+    if (aZombie && seed == SEED_EXPLODE_O_NUT)
+    {
+        const int aPosX = mX + mWidth / 2;
+        const int aPosY = mY + mHeight / 2;
+        mApp->PlayFoley(FoleyType::FOLEY_CHERRYBOMB);
+        mApp->PlaySample(SOUND_BOWLINGIMPACT2);
 
-		if (mSeedType == SeedType::SEED_EXPLODE_O_NUT)
-		{
-			mApp->PlayFoley(FoleyType::FOLEY_CHERRYBOMB);
-			mApp->PlaySample(SOUND_BOWLINGIMPACT2);
-
-			int aDamageRangeFlags = GetDamageRangeFlags(PlantWeapon::WEAPON_PRIMARY) | 32U;
-			mBoard->KillAllZombiesInRadius(mRow, aPosX, aPosY, 90, 1, true, aDamageRangeFlags);
-			mApp->AddPvzpParticle(aPosX, aPosY, static_cast<int>(RenderLayer::RENDER_LAYER_TOP), ParticleEffect::PARTICLE_POWIE);
-			mBoard->ShakeBoard(3, -4);
-
-			Die();
-
-			return;
-		}
-
+        int aDamageRangeFlags = GetDamageRangeFlags(PlantWeapon::WEAPON_PRIMARY) | 32U;
+        mBoard->KillAllZombiesInRadius(mRow, aPosX, aPosY, 90, 1, true, aDamageRangeFlags);
+        mApp->AddPvzpParticle(aPosX, aPosY, static_cast<int>(RenderLayer::RENDER_LAYER_TOP), ParticleEffect::PARTICLE_POWIE);
+        mBoard->ShakeBoard(3, -4);
+        if (!vertical)
+        {
+            Die();
+            return;
+        }
+    }
+    else if (aZombie)
+    {
+        const int aPosX = mX + mWidth / 2;
+        const int aPosY = mY + mHeight / 2;
 		mApp->PlayFoley(FoleyType::FOLEY_BOWLINGIMPACT);
 		mBoard->ShakeBoard(1, -2);
 
-		const int cost = allBowling ? std::max(50, GetPlantDefinition(mSeedType).mSeedCost) : 50;
-        if (mSeedType == SeedType::SEED_GIANT_WALLNUT)
+		const int cost = allBowling ? std::max(50, GetPlantDefinition(seed).mSeedCost) : 50;
+        if (seed == SeedType::SEED_GIANT_WALLNUT)
 		{
 			aZombie->TakeDamage(1800 * cost / 50, 0U);
 		}
@@ -3277,7 +3351,7 @@ void Plant::UpdateBowling()
 			aZombie->TakeDamage(1800 * cost / 50, 0U);
 		}
 
-		if ((!mApp->IsFirstTimeAdventureMode() || mApp->mPlayerInfo->GetLevel() > 10) && mSeedType == SeedType::SEED_WALLNUT)
+		if ((!mApp->IsFirstTimeAdventureMode() || mApp->mPlayerInfo->GetLevel() > 10) && seed == SeedType::SEED_WALLNUT)
 		{
 			mLaunchCounter++;
 			if (mLaunchCounter == 2)
@@ -3306,7 +3380,7 @@ void Plant::UpdateBowling()
 			}
 		}
 
-		if (mSeedType != SeedType::SEED_GIANT_WALLNUT)
+		if (!vertical && seed != SeedType::SEED_GIANT_WALLNUT)
 		{
 			if (mRow == lastRow || mState == PlantState::STATE_BOWLING_DOWN)
 			{
@@ -3387,7 +3461,14 @@ void Plant::UpdateAbilities()
         return;
     }
 
-    if (mSeedType == SeedType::SEED_SQUASH)                                                     UpdateSquash();
+    if (mSeedType == SEED_TALLNUT && mPlantHealth > 0 && mPlantMaxHealth > 0 && !mDead &&
+        (TallSlamActive(this) || (static_cast<int64_t>(mPlantHealth) * 4 <= static_cast<int64_t>(mPlantMaxHealth) * 3 &&
+            mApp->RunExtraBuffCount(RUN_BUFF2_TALLNUT_SLAM) > 0)))
+    {
+        mSquashSmashesLeft = TALL_SLAM_ARMED;
+        UpdateSquash();
+    }
+    else if (mSeedType == SeedType::SEED_SQUASH)                                                UpdateSquash();
     else if (mSeedType == SeedType::SEED_DOOMSHROOM)                                            UpdateDoomShroom();
     else if (mSeedType == SeedType::SEED_ICESHROOM)                                             UpdateIceShroom();
     else if (mSeedType == SeedType::SEED_CHOMPER)                                               UpdateChomper();
@@ -3700,6 +3781,22 @@ void Plant::UpdateReanim()
 		aOffsetY += mApp->mZenGarden->PlantPottedDrawHeightOffset(mSeedType, aScaleY);
 	}
 
+    if (TallSlamActive(this))
+    {
+        // Tall-nut has only an idle rig. Anchor the growth to its feet,
+        // crouch for take-off, then flatten and fade after the single hit.
+        aScaleX = aScaleY = 2.0f;
+        if (mState == PlantState::STATE_SQUASH_PRE_LAUNCH)
+            aScaleY -= (30 - mStateCountdown) / 60.0f;
+        if (mState == PlantState::STATE_SQUASH_FALLING && mStateCountdown < 5)
+            aScaleY = 0.8f + 0.24f * mStateCountdown;
+        if (mState == PlantState::STATE_SQUASH_DONE_FALLING) {
+            aScaleY = 0.8f;
+            aBodyReanim->mColorOverride.mAlpha = std::clamp(mStateCountdown * 255 / 24, 0, 255);
+        }
+        aOffsetX -= 40.0f * (aScaleX - 1.0f);
+        aOffsetY -= 80.0f * (aScaleY - 1.0f);
+    }
 	aBodyReanim->SetPosition(aOffsetX, aOffsetY);
 	aBodyReanim->OverrideScale(mSeedType == SEED_COBCANNON && RunPlantTraits::CompactCob(mApp) ? aScaleX * 0.5f : aScaleX, aScaleY);
 }
@@ -3740,7 +3837,7 @@ void Plant::Update()
 
 bool Plant::NotOnGround()
 {
-	if (mSeedType == SeedType::SEED_SQUASH)
+	if (mSeedType == SeedType::SEED_SQUASH || TallSlamActive(this))
 	{
 		if (mState == PlantState::STATE_SQUASH_RISING || mState == PlantState::STATE_SQUASH_FALLING || mState == PlantState::STATE_SQUASH_DONE_FALLING)
 			return true;
@@ -4796,13 +4893,14 @@ void Plant::DrawShadow(Sexy::Graphics* g, float theOffsetX, float theOffsetY)
 		aShadowType = 1;
 	}
 
-	if (mSeedType == SeedType::SEED_SQUASH)
+	if (mSeedType == SeedType::SEED_SQUASH || TallSlamActive(this))
 	{
 		if (mBoard)
 		{
 			aShadowOffsetY += mBoard->GridToPixelY(mPlantCol, mRow) - mY;
 		}
 		aShadowOffsetY += 5.0f;
+        if (TallSlamActive(this)) aScale = 1.65f;
 	}
 	else if (mSeedType == SeedType::SEED_PUFFSHROOM)
 	{
@@ -5059,6 +5157,26 @@ void Plant::Draw(Graphics* g)
 				g->SetColorizeImages(false);
 			}
 		}
+
+        if (RunStacking::JiahaoActive(this) && IMAGE_REANIM_ZOMBIE_CONE1)
+        {
+            // Follow the face through idle, recoil, rooftop and stacking offsets.
+            Reanimation* body = mApp->ReanimationTryToGet(mBodyReanimID);
+            if (body && body->TrackExists("anim_face")) {
+                SexyTransform2D face;
+                body->GetTrackMatrix(body->FindTrackIndex("anim_face"), face);
+                Image* cone = IMAGE_REANIM_ZOMBIE_CONE1;
+                // If the seed bank covers the crown, pin a small cone beside the right eye.
+                const bool underBank = mBoard->mSeedBank &&
+                    mX + face.m02 < mBoard->mSeedBank->mX + IMAGE_SEEDBANK->GetWidth() + mBoard->GetSeedBankExtraWidth() &&
+                    mY + face.m12 - 22.0f - cone->GetHeight() * 0.72f < mBoard->mSeedBank->mY + mBoard->mSeedBank->mHeight;
+                const float scale = underBank ? 0.46f : 0.72f;
+                const float x = face.m02 + (underBank ? 27.0f : 0.0f);
+                const float y = face.m12 + (underBank ? 3.0f : -22.0f);
+                PvzpDrawImageScaledF(g, cone, x - cone->GetWidth() * scale * 0.5f,
+                    y - cone->GetHeight() * scale, scale, scale);
+            }
+        }
 
         if (mSeedType == SeedType::SEED_GATLINGPEA && mRunPurpleShots > 0 &&
             mApp->RunExtraBuffCount(RUN_BUFF2_GATLING_BARRAGE) > 0 && !NotOnGround())
@@ -5646,14 +5764,7 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
     }
     if (mSeedType == SeedType::SEED_GLOOMSHROOM)
     {
-        // @pvz-online: 「emotional damage」（2026-10-15）：孤高（周围 8 格无植物）时
-        // 每发雾爆 20 → 100（×5，cap1 质变条；2026-10-17 加强）；有植物或没词条走原值。
-        int aGloomDamage = 20;
-        if (mApp->RunExtraBuffCount(RUN_BUFF2_EMO_DAMAGE) > 0 && GloomIsLonely(this))
-        {
-            aGloomDamage = 100;
-        }
-        DoRowAreaDamage(aGloomDamage, 2U);
+        DoRowAreaDamage(20, 2U);
         return;
     }
     if (mSeedType == SeedType::SEED_STARFRUIT)
@@ -5871,6 +5982,19 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
     aProjectile->mDamageRangeFlags = GetDamageRangeFlags(thePlantWeapon);
     aProjectile->mRunSourceSeed = mSeedType;
     aProjectile->mRunImitationForm = mRunImitationForm;
+    if (mSeedType == SEED_PEASHOOTER && aProjectile->mProjectileType == PROJECTILE_PEA &&
+        mApp->RunExtraBuffCount(RUN_BUFF2_CROWD_PEA) > 0)
+    {
+        // Freeze this volley's bonus in the existing serialized base-damage override.
+        int enemies = 0;
+        Zombie* enemy = nullptr;
+        while (mBoard->IterateZombies(enemy)) {
+            if (enemy->mRow == theRow && enemy->IsOnBoard() && !enemy->mMindControlled && !enemy->IsDeadOrDying())
+                ++enemies;
+        }
+        const int base = aProjectile->GetProjectileDef().mDamage;
+        if (enemies) aProjectile->mRunCrystalDamage = base + (base * 15 * enemies + 50) / 100;
+    }
     aProjectile->mRunIceSource = mSeedType == SeedType::SEED_SNOWPEA;
     aProjectile->mRunCactusSource = mSeedType == SeedType::SEED_CACTUS;
     aProjectile->mRunScaredySource = mSeedType == SeedType::SEED_SCAREDYSHROOM;
@@ -5992,6 +6116,7 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
         aExtraProjectile->mRunImitationForm = mRunImitationForm;
         aExtraProjectile->mRunIceSource = aProjectile->mRunIceSource;
         aExtraProjectile->mRunCactusSource = aProjectile->mRunCactusSource;
+        if (mSeedType == SEED_PEASHOOTER) aExtraProjectile->mRunCrystalDamage = aProjectile->mRunCrystalDamage;
         aExtraProjectile->mPricklyHitsLeft = aProjectile->mPricklyHitsLeft;	// 穿透族：多发复制的子弹同标记（第二 buff 批 1）
         // @pvz-online: 三线多发补斜向（2026-10-10）：三线斜向三件套挂在 Fire 尾部（下段
         // SEED_THREEPEATER 分支），多发弹生成时还没挂——旧版相邻行多发弹是 MOTION_STRAIGHT
@@ -6564,6 +6689,8 @@ int Plant::GetRefreshTime(SeedType theSeedType, SeedType theImitaterType)
         aRealType = theImitaterType;
     }
     int aRefreshTime = GetPlantDefinition(aRealType).mRefreshTime;
+    if (aRealType == SEED_TALLNUT && gLawnApp->RunExtraBuffCount(RUN_BUFF2_TALLNUT_SLAM) > 0)
+        aRefreshTime /= 2;
     if (aRealType == SeedType::SEED_HYPNOSHROOM && gLawnApp->RunPlantUpgradeCount(SeedType::SEED_HYPNOSHROOM) > 0)
     {
         aRefreshTime *= 6;

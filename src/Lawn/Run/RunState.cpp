@@ -63,7 +63,7 @@ static const unsigned int RUN_CHECKPOINT_MAGIC = 0x314E5552;	// 'RUN1'
 // v19: independent slots, endless rule bits, lineup mask, hashed lawn/retry snapshots,
 // snapshot phase and completed zombie ballot rounds. Older saves retain endless options 0.
 
-static const unsigned short RUN_CHECKPOINT_VERSION = 30; // Records the one-use plant buff removal.
+static const unsigned short RUN_CHECKPOINT_VERSION = 32; // 21 zombie stacks, including the Giant RV.
 
 static std::vector<unsigned char>& AppendU16(std::vector<unsigned char>& theData, unsigned int theValue)
 {
@@ -155,6 +155,70 @@ static void FillPoolWithAllPlants(std::vector<SeedType>& thePool)
 	}
 }
 
+void RunState::ApplyPreset(int tier)
+{
+    if (!RunRules::Valid(tier)) return;
+    auto options = RunRules::Defaults(tier, IsEndless());
+    options.Keep(CurrentOptions(), mRules.overrides);
+    mRules.tier = tier;
+    mDiff = RunRules::Health(tier);
+    mScale = options.scale;
+    mTempo = options.tempo;
+    mZombotany = options.plants;
+    if (IsEndless()) {
+        if (IsNewEndless()) mEndlessOptions = (mEndlessOptions & ~3) | options.boss;
+    } else {
+        mBossFlag = (mBossFlag & BOSS_FINALE) | options.boss;
+    }
+    mLadder = options.ladder;
+    mZombieBuffMode = options.boosts;
+    mSpeedTier = options.speed;
+    mFirstWave = options.first;
+}
+
+// Draw one weighted item from the full eligible pool each time. Applying it
+// immediately updates availability, exclusions and stack limits for the next draw.
+int RunState::GrantRandomBuffs()
+{
+    if (!RandomBuffs() || IsPlantPick()) return 0;
+    int received = 0;
+    // Normal awards are at most 30. Very long endless catch-up runs
+    // also use the admission controller's bounded work loop.
+    while (mPendingBuffPicks > 0 && received < 64) {
+        mPickCooldownBuffCount = 0;
+        RollChoices();
+        if (!mPendingBuffPicks || mBuffChoices[0] == RUN_BUFF_CHOICE_NONE) {
+            mPendingBuffPicks = 0;
+            mChoicesRolled = false;
+            break;
+        }
+        TakeBuffChoice(0);
+        ++received;
+    }
+    return received;
+}
+
+int RunState::ResolveRandomZombieBoosts(int level, unsigned char ids[2])
+{
+    const int period = LevelsPerScene(mMode);
+    if (!RandomBuffs() || level <= 0 || level != GetPlayingLevelIndex() || level % period ||
+        IsBossFinale() || GetZombieBuffPerScene() <= 0 || mZombieVotedLevel == level) return 0;
+    unsigned char choices[RUN_ZOMBIE_VOTE_CHOICES];
+    RollZombieVoteChoices(level, choices); // shuffled eligible IDs, without replacement
+    int count = 0;
+    mEndlessVoteIds[0] = mEndlessVoteIds[1] = 255;
+    for (int id : choices) {
+        if (count >= GetZombieBuffPerScene() || count == 2) break;
+        if (id >= RUN_ZOMBIE_BUFF_COUNT || !CanAddZombieBuffStack(id)) continue;
+        AddZombieBuffStack(id);
+        mEndlessVoteIds[count] = ids[count] = static_cast<unsigned char>(id);
+        ++count;
+    }
+    mZombieVotedLevel = static_cast<unsigned short>(level);
+    mEndlessVoteRounds = GetZombieBuffPerScene();
+    return count;
+}
+
 void RunState::StartNew(int theRunSeed, int theRunMode, int theRunDiff, int theRunScale, int theRunTempo, int theZombotany, int theEndlessScene, int theBossFlag, int theBuffMult, int theLadder, int theZombieBuff, int theSpeedTier, int theFirstWave, int theEndlessOptions)
 {
     mCrowdRule = CrowdRules::CURRENT; // @pvz-online: new runs only; old checkpoints load LEGACY.
@@ -168,6 +232,13 @@ void RunState::StartNew(int theRunSeed, int theRunMode, int theRunDiff, int theR
     mTeam=TeamProgression::State{};
 	mMode = theRunMode;
 	mDiff = theRunDiff;
+    mRules = {};
+    if (!RunRules::Decode(theZombotany, theBuffMult, mRules)) {
+        theZombotany = theZombotany == 1;
+        theBuffMult = RUN_BUFFMULT_X1;
+    }
+    theZombotany &= 3;
+    theBuffMult &= 3;
     mNextDifficultyPending = false;
     mPlantBuffRemovalUsed = false;
 	// 无尽档锁定的场景（0..4）：入口链/线传/读档三处都过了闸，这里再夹一次兜底——
@@ -188,6 +259,10 @@ void RunState::StartNew(int theRunSeed, int theRunMode, int theRunDiff, int theR
 	mFirstWave = theFirstWave >= RUN_FIRSTWAVE_STD && theFirstWave <= RUN_FIRSTWAVE_LONG ? theFirstWave : RUN_FIRSTWAVE_STD;
 	// 僵尸 buff（2026-10-14）：本局层数表清零（叠层只在一局内累积），投票记账归哨兵。
 	mZombieBuffMode = theZombieBuff;
+    if (mRules.tier) {
+        mDiff = RunRules::Health(mRules.tier);
+        mRules.overrides |= CurrentOptions().Differences(RunRules::Defaults(mRules.tier, IsEndless()));
+    }
 	memset(mZombieBuffStacks, 0, sizeof(mZombieBuffStacks));
 	mZombieVotedLevel = RUN_ZOMBIE_VOTED_NONE;
 	mLevelIndex = 0;
@@ -248,7 +323,7 @@ void RunState::BeginStartPicks()
 	int aExtra = (mMode == RUN_MODE_QUICK || mMode == RUN_MODE_ENDLESS) ? 2 : 0;
 	mPendingPlantPicks = CanOfferPlantPick() ? (IsEndless() ? 1 : 4 + aExtra) : 0;
 	// 增益倍选（2026-10-13 用户令）：发放的 buff 屏数按倍率翻倍（只乘 buff 屏，植物屏不动）。
-	mPendingBuffPicks = (2 + aExtra) * BuffMultValueFor(mBuffMult);
+	mPendingBuffPicks = (2 + aExtra) * PersonalPickMultiplier();
 	PvzpLogLn("[run] start picks: {} plant(s) + {} buff(s) (mode {}, buff mult x{})", mPendingPlantPicks, mPendingBuffPicks, mMode, BuffMultValueFor(mBuffMult));
 }
 
@@ -299,7 +374,7 @@ void RunState::BeginLevelEndPicks()
 		aBuffs = mLevelIndex + 2;
 		if (aBuffs > 5) aBuffs = 5;
 	}
-	mPendingBuffPicks = aBuffs * BuffMultValueFor(mBuffMult);	// 增益倍选（2026-10-13）：屏数乘倍
+	mPendingBuffPicks = aBuffs * PersonalPickMultiplier();	// 增益倍选（2026-10-13）：屏数乘倍
 	PvzpLogLn("[run] level end picks: {} plant(s) + {} buff(s) (level {}, mode {}, buff mult x{})", mPendingPlantPicks, mPendingBuffPicks, mLevelIndex, mMode, BuffMultValueFor(mBuffMult));
 }
 
@@ -352,6 +427,55 @@ static bool RunChoiceBlockedByCounterpart(const RunState* theRun, int theId)
         return theRun->GetBuffCount(RUN_BUFF_COUNT + RUN_UPGRADE_WALLNUT) > 0 ||
             theRun->GetBuffCount(base + RUN_BUFF2_THORNS) > 0;
     return false;
+}
+
+bool RunState::ApplyFinalDuel(bool host)
+{
+    if (!mTeam.shared.stacks[TeamProgression::FINAL_DUEL] || mTeam.duelClaimed) return false;
+
+    // Collect once per trait, even if multiple usable seeds share it.
+    constexpr int limit = int(RUN_BUFF_COUNT) + int(RUN_PLANT_UPGRADE_COUNT) + int(RUN_PLANT_BUFF2_COUNT);
+    bool grant[limit] = {};
+    for (SeedType plant : GetUsablePool())
+        for (int id : GetRunPlantChoices(plant))
+            if (id >= RUN_BUFF_COUNT && id < limit) grant[id] = true;
+
+    auto apply = [&](int id) {
+        if (!grant[id] || RunChoiceBlockedByCounterpart(this, id)) return;
+        const int cap = GetRunChoiceMaxStacks(id);
+        for (auto& stack : mBuffs) {
+            if (stack.mId != id) continue;
+            if (stack.mCount < 65535 && (!cap || stack.mCount < cap)) ++stack.mCount;
+            return;
+        }
+        mBuffs.push_back({static_cast<unsigned short>(id), 1});
+    };
+    // Preserve previous picks. If neither side is owned, prefer the three compatible butter traits.
+    const int conversion = int(RUN_BUFF_COUNT) + int(RUN_UPGRADE_KERNELPULT);
+    for (int id = RUN_BUFF_COUNT; id < limit; ++id)
+        if (id != conversion) apply(id);
+    apply(conversion);
+
+    // Only the host draws. Recheck eligibility after each stack without consuming a vote round.
+    if (host) {
+        Sexy::MTRand rng(static_cast<unsigned int>(GetLevelSeed()) ^ 0xb7a81c43u);
+        bool taken[RUN_ZOMBIE_BUFF_COUNT] = {};
+        for (int k = 0; k < 4; ++k) {
+            int pool[RUN_ZOMBIE_BUFF_COUNT], n = 0;
+            for (int id = 0; id < RUN_ZOMBIE_BUFF_COUNT; ++id)
+                if (!taken[id] && CanAddZombieBuffStack(id)) pool[n++] = id;
+            if (!n) {
+                for (int id = 0; id < RUN_ZOMBIE_BUFF_COUNT; ++id)
+                    if (CanAddZombieBuffStack(id)) pool[n++] = id;
+            }
+            if (!n) break;
+            const int id = pool[rng.Next(static_cast<unsigned long>(n))];
+            taken[id] = true;
+            AddZombieBuffStack(id);
+        }
+    }
+    mTeam.duelClaimed = true;
+    return true;
 }
 
 // 抽一屏的三条候选。种子挂上"这一屏是第几次抽"（mPickCounter），所以同一局里
@@ -534,6 +658,15 @@ void RunState::RollChoices(bool theReroll, int lockedChoice)
             // @pvz-online: family traits appear once if any permanent pool member is eligible.
             const uint64_t mask = GetRunChoicePlantMask(aId);
             bool owned = i == RUN_BUFF2_ALL_BOWLING || i == RUN_BUFF2_STACK_FOUR;
+            if (i == RUN_BUFF2_VERTICAL_BOWLING)
+            {
+                // Permanent picks only. A loan or a Complete Imitation form is not a prerequisite.
+                const int base = RUN_BUFF_COUNT + RUN_PLANT_UPGRADE_COUNT;
+                owned = GetBuffCount(base + RUN_BUFF2_NUT_BOWLING) > 0 ||
+                    GetBuffCount(base + RUN_BUFF2_CABBAGE_BOWL) > 0 ||
+                    GetBuffCount(base + RUN_BUFF2_SEASHROOM_EXPLOSIVE_BOWLING) > 0 ||
+                    GetBuffCount(base + RUN_BUFF2_ALL_BOWLING) > 0;
+            }
             for (SeedType plant : mPool)
             {
                 if (plant == SEED_TANGLEKELP && (i == RUN_BUFF2_SPIKE_REACH || i == RUN_BUFF2_SPIKE_DIGGER) &&
@@ -604,7 +737,11 @@ void RunState::RollChoices(bool theReroll, int lockedChoice)
 		// SEED_NONE，不触发。
 		for (int aSlot = 0; aSlot < RUN_CHOICES; aSlot++)
 		{
-			if (locked && aSlot == lockedChoice) continue;
+			if (RandomBuffs() && aSlot > 0) {
+                mBuffChoices[aSlot] = RUN_BUFF_CHOICE_NONE;
+                continue;
+            }
+            if (locked && aSlot == lockedChoice) continue;
 			if (aCount <= 0)
 			{
 				mBuffChoices[aSlot] = RUN_BUFF_CHOICE_NONE;
@@ -612,7 +749,7 @@ void RunState::RollChoices(bool theReroll, int lockedChoice)
 			}
 			int aDrawTotal=aTotalW;
             bool aFocus=false;
-            if(aSlot==0 && HasLineupPreference()) {
+            if(aSlot==0 && !RandomBuffs() && HasLineupPreference()) {
                 int sum=0;for(int j=0;j<aCount;++j)if((GetRunChoicePlantMask(aCandidates[j]) & mEndlessFocusMask) != 0)sum+=aWeights[j];
                 if(sum>0){aDrawTotal=sum;aFocus=true;}
             }
@@ -952,6 +1089,21 @@ int RunState::GetDifficultyPermille() const
 	return LadderPermilleFor(mLadder, GetSceneIndex());
 }
 
+int RunState::GetZombieHealthPermille() const
+{
+    // Respect custom scene ladders and keep endless, legacy and finale scaling independent.
+    if (IsEndless() || mLadder != RUN_LADDER_STD || IsBossFinale())
+        return GetDifficultyPermille();
+    if (mRules.tier == RunRules::HIGH)
+        return LadderPermilleFor(RUN_LADDER_X15, GetSceneIndex());
+    if (mRules.tier == RunRules::NIGHTMARE) {
+        constexpr int hp[] = {1000, 1650, 2722, 4492, 7412};
+        const int scene = GetSceneIndex();
+        return hp[scene < 0 ? 0 : scene > 4 ? 4 : scene];
+    }
+    return GetDifficultyPermille();
+}
+
 // 无尽档的关卡映射：锁定场景内的 5 个原型循环——关序号 % 5 取行（场景锁死，不再随序号换景）。
 int RunState::GetLevel() const
 {
@@ -1044,7 +1196,8 @@ std::vector<unsigned char> RunState::EncodeCheckpoint() const
 {
 	std::vector<unsigned char> aData;
 	AppendI32(aData, (int)RUN_CHECKPOINT_MAGIC);
-    const auto version = mPlantBuffRemovalUsed ? RUN_CHECKPOINT_VERSION : (mNextDifficultyPending ? 29 : (mFinaleFailures ? 28 : 27));
+    const auto version = ZombieBuffCount(ZOMBIE_BUFF_GIANT_RV) ? RUN_CHECKPOINT_VERSION :
+        mRules.tier ? 31 : mPlantBuffRemovalUsed ? 30 : (mNextDifficultyPending ? 29 : (mFinaleFailures ? 28 : 27));
 	AppendU16(aData, version);
 	AppendU16(aData, (unsigned int)((mMode & 0xFF) | ((mDiff & 0xFF) << 8)));	// 低字节 = 时长档，高字节 = 出怪难度档
 	AppendI32(aData, mRunSeed);
@@ -1079,9 +1232,10 @@ std::vector<unsigned char> RunState::EncodeCheckpoint() const
 	AppendU16(aData, (unsigned int)mEndlessScene);	// v12：无尽档锁定的场景（非无尽档恒 0）
 	AppendU16(aData, (unsigned int)mBossFlag);	// v13：关底巨型 boss 开关（无尽档恒 0）
 	// v18：僵尸强化——9 条层数（u16×9，值域 0..255）与"上一票投在第几关"（0xFFFF = 没投过）。
-	for (int i = 0; i < RUN_ZOMBIE_BUFF_COUNT; i++)
-	{
-		AppendU16(aData, (unsigned int)mZombieBuffStacks[i]);
+	const int stackCount = version >= 32 ? RUN_ZOMBIE_BUFF_COUNT : RunSpeciesRules::PRE_GIANT_RV_COUNT;
+    for (int i = 0; i < stackCount; i++)
+    {
+        AppendU16(aData, (unsigned int)mZombieBuffStacks[i]);
 	}
 	AppendU16(aData, (unsigned int)mZombieVotedLevel);
 	AppendU16(aData, (unsigned int)mRerollVouchers);
@@ -1122,6 +1276,7 @@ std::vector<unsigned char> RunState::EncodeCheckpoint() const
     if (version >= 28) AppendU16(aData, static_cast<unsigned int>(mFinaleFailures));
     if (version >= 29) AppendU16(aData, mNextDifficultyPending ? 1 : 0);
     if (version >= 30) AppendU16(aData, mPlantBuffRemovalUsed ? 1 : 0);
+    if (version >= 31) AppendU16(aData, (PlantOptionByte() << 8) | BuffOptionByte());
     return aData;
 }
 
@@ -1371,7 +1526,7 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
 	unsigned int aZombieVotedLevel = RUN_ZOMBIE_VOTED_NONE;
 	if (aVersion >= 14)
 	{
-		const int aSavedCount = aVersion >= 27 ? RUN_ZOMBIE_BUFF_COUNT : aVersion >= 26 ? RunSpeciesRules::PRE_WAVE_TRAITS_COUNT : aVersion >= 24 ? RunSpeciesRules::PRE_POGO_COUNT : aVersion >= 23 ? RunZombieBuffRules::PRE_SPECIES_COUNT : aVersion >= 18 ? RunZombieBuffRules::PRE_TAX_COUNT : RunZombieBuffRules::LEGACY_COUNT;
+		const int aSavedCount = aVersion >= 32 ? RUN_ZOMBIE_BUFF_COUNT : aVersion >= 27 ? RunSpeciesRules::PRE_GIANT_RV_COUNT : aVersion >= 26 ? RunSpeciesRules::PRE_WAVE_TRAITS_COUNT : aVersion >= 24 ? RunSpeciesRules::PRE_POGO_COUNT : aVersion >= 23 ? RunZombieBuffRules::PRE_SPECIES_COUNT : aVersion >= 18 ? RunZombieBuffRules::PRE_TAX_COUNT : RunZombieBuffRules::LEGACY_COUNT;
 		for (int i = 0; i < aSavedCount; i++)
 		{
 			unsigned int aStack = 0;
@@ -1380,6 +1535,7 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
 				return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
 			}
 			if (aStack > 255) aStack = 255;
+            if (i == ZOMBIE_BUFF_GIANT_RV && aStack > 1) aStack = 1;
 			aZombieStacks[i] = (unsigned char)aStack;
 		}
 		if (!aReader.ReadU16(aZombieVotedLevel))
@@ -1417,7 +1573,7 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
     if(aVersion>=17) {
         int seed=0; unsigned value=0;
         if(!aReader.ReadI32(picks.mPendingPlantPicks)||!aReader.ReadI32(picks.mPendingBuffPicks)||
-            picks.mPendingPlantPicks<0||picks.mPendingPlantPicks>10000||picks.mPendingBuffPicks<0||picks.mPendingBuffPicks>400000)return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
+            picks.mPendingPlantPicks<0||picks.mPendingPlantPicks>10000||picks.mPendingBuffPicks<0||picks.mPendingBuffPicks>(aVersion>=31 ? 800000 : 400000))return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
         for(int i=0;i<RUN_CHOICES;++i) {
             if(!aReader.ReadI32(seed)||seed<(int)SEED_NONE||seed>=RUN_POOL_MAX||!aReader.ReadU16(value)||
                 (value!=RUN_BUFF_CHOICE_NONE&&value>=RUN_BUFF_COUNT+RUN_PLANT_UPGRADE_COUNT+RUN_PLANT_BUFF2_COUNT))return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
@@ -1478,6 +1634,14 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
     unsigned int plantBuffRemovalUsed = 0;
     if (aVersion >= 30 && (!aReader.ReadU16(plantBuffRemovalUsed) || plantBuffRemovalUsed > 1))
         return !theBackup && Load(theProfileId, theMode, theScene, true, theTeam, theSuffix);
+    unsigned int ruleBytes = 0;
+    RunRules profile;
+    if (aVersion >= 31 && (!aReader.ReadU16(ruleBytes) ||
+        !RunRules::Decode(ruleBytes >> 8, ruleBytes & 255, profile) ||
+        // A legacy three-tier run can also acquire this trait and save v32.
+        (!profile.tier ? aVersion == 31 : aDiff != RunRules::Health(profile.tier)) || (ruleBytes & 3) != ((aOptions >> 5) & 3) ||
+        ((ruleBytes >> 8) & 1) != ((aOptions >> 4) & 1)))
+        return !theBackup && Load(theProfileId, theMode, theScene, true, theTeam, theSuffix);
     if(theTeam && (mAdmission.run!=theTeam || (mAdmission.phase==Admission::NONE && aMode!=RUN_MODE_ENDLESS)))return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
     if(theMode==RUN_MODE_ENDLESS ? (aMode!=RUN_MODE_ENDLESS || (int)aEndlessScene!=theScene) : aMode==RUN_MODE_ENDLESS)return !theBackup && Load(theProfileId,theMode,theScene,true,theTeam,theSuffix);
 
@@ -1491,7 +1655,8 @@ bool RunState::Load(int theProfileId, int theMode, int theScene, bool theBackup,
 	mEndlessScene = (int)aEndlessScene;
 	mScale = (int)(aOptions & 3);
 	mTempo = (int)((aOptions >> 2) & 3);
-	mZombotany = (int)((aOptions >> 4) & 1);
+	mRules = profile;
+    mZombotany = profile.tier ? int((ruleBytes >> 8) & 3) : int((aOptions >> 4) & 1);
 	// 增益倍选（2026-10-13，位包 bit5..6）：v13 及更老的档该两位恒 0 = ×1；读到非法档（3）
 	// 也不拒档——BuffMultValueFor 消费时按 ×1 处理（与其他档同一套纪律）。
 	mBuffMult = (int)((aOptions >> 5) & 3);
@@ -1763,6 +1928,7 @@ static const ZombieBuffText kZombieBuffTexts[RunState::RUN_ZOMBIE_BUFF_COUNT] = 
     { "Pogo Assault", "弹簧突击", "蹦蹦权重×5，生命和移速×2（最多1层）", "Pogo pick weight x5, body HP and speed x2 (max 1)" },
     { "Tough Basics", "普通僵尸强化", "无护具普通僵尸的本体生命 ×3（最高1层）", "Basic zombies gain x3 body HP (max 1)" },
     { "Elite Waves", "精兵攻势", "每波僵尸数量减至约1/5，保留旗手和剧情出怪；非BOSS敌人本体与护具生命×3（最高1层）", "About 1/5 as many wave zombies; keeps flags and scripted spawns. Non-boss enemies gain x3 HP and armor (max 1)" },
+    { "RV Toss", "巨人掷车", "巨人和红眼在75%血量时投掷，10%概率改扔僵王房车，压扁2行3列（限1层）", "Gargantuars and Gigas throw at 75% HP. 10% chance to hurl an RV, crushing 2 rows by 3 columns (max 1)." },
 };
 
 static const ZombieBuffText& ZombieBuffTextAt(int theId)

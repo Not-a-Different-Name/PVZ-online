@@ -8,7 +8,7 @@ class LawnApp;
 namespace RunHistory {
 constexpr size_t CAPACITY=50, RECORD_BYTES=79;
 enum Status : uint8_t { SAVED,FAILED,COMPLETE,LEFT };
-enum Setting { MODE,SCENE,DIFF,SCALE,TEMPO,ZOMBOTANY,BUFFMULT,BOSS,LADDER,ZOMBIEBUFF,SPEED,FIRSTWAVE,ENDLESS,POOL_RESERVED,BUILD_RESERVED,SETTING_COUNT };
+enum Setting { MODE,SCENE,DIFF,SCALE,TEMPO,ZOMBOTANY,BUFFMULT,BOSS,LADDER,ZOMBIEBUFF,SPEED,FIRSTWAVE,ENDLESS,PRESET,RANDOM_BUFFS,SETTING_COUNT };
 struct Record {
     uint32_t seed=0,stage=1,joined=1,failures=0;
     uint64_t team=0,started=0,updated=0,totalDamage=0,bossDamage=0;
@@ -20,11 +20,13 @@ struct Record {
     }
     bool Valid() const {
         static constexpr uint32_t limits[]={25,10,5,60000};
-        return settings[MODE]<=3 && stage>=1 && stage<=limits[settings[MODE]] && joined>=1 && joined<=stage && players>=1 && players<=6 && seat>=1 && seat<=6 && status<=LEFT && partial<=1 &&
-            started>0 && updated>=started && bossDamage<=totalDamage && totalDamage<=uint64_t(INT64_MAX) && pool<=48 &&
-            settings[MODE]<=3 && settings[SCENE]<=4 && settings[DIFF]<=2 && settings[SCALE]<=3 && settings[TEMPO]<=2 && settings[ZOMBOTANY]<=1 &&
-            settings[BUFFMULT]<=2 && settings[BOSS]<=2 && settings[LADDER]<=4 && settings[ZOMBIEBUFF]<=2 && settings[SPEED]<=2 && settings[FIRSTWAVE]<=3 &&
-            (status!=COMPLETE || (settings[MODE]!=3 && stage==limits[settings[MODE]]));
+        if (settings[MODE] > 3) return false;
+        const auto last = limits[settings[MODE]] + ((settings[BOSS] & 4) != 0);
+        return settings[PRESET] <= 5 && settings[RANDOM_BUFFS] <= 1 && stage>=1 && stage<=last && joined>=1 && joined<=stage && players>=1 && players<=6 && seat>=1 && seat<=6 && status<=LEFT && partial<=1 &&
+            started>0 && updated>=started && bossDamage<=totalDamage && totalDamage<=uint64_t(INT64_MAX) && pool<=49 &&
+            settings[MODE]<=3 && settings[SCENE]<=4 && settings[DIFF]<=2 && settings[SCALE]<=3 && settings[TEMPO]<=2 && settings[ZOMBOTANY]<=2 &&
+            settings[BUFFMULT]<=2 && settings[BOSS]<=6 && (settings[BOSS]&3)<=2 && settings[LADDER]<=4 && settings[ZOMBIEBUFF]<=2 && settings[SPEED]<=2 && settings[FIRSTWAVE]<=3 &&
+            (status!=COMPLETE || (settings[MODE]!=3 && stage==last));
     }
 };
 inline uint32_t Hash(const unsigned char* p,size_t n) {uint32_t h=2166136261u;for(size_t i=0;i<n;++i)h=(h^p[i])*16777619u;return h;}

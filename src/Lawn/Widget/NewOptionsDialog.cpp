@@ -30,6 +30,7 @@
 #include "../System/Music.h"
 #include "../../Resources.h"
 #include "NewOptionsDialog.h"
+#include "ReleaseDialog.h"
 #ifdef __ANDROID__
 #include <SDL.h>
 #endif
@@ -608,6 +609,7 @@ void NewOptionsDialog::MouseUp(int x, int y, int theClickCount) {
     if (theClickCount <= 0 || action < 0 ||
         action != mRunInfoView.Hit(x, y, run, mApp->mBoard != nullptr, mApp->IsOnlineGame())) return;
     if (action == 100) { CloseRunInfo(); return; }
+    if (action == 507) { ReleaseUi::Open(mApp); return; }
     if (RunInfoView::CreatorUrl(action)) {
         OpenCreatorLink(action);
         return;

@@ -53,7 +53,8 @@ void LawnApp::StartRun(int mode, int buffMult, int difficulty, int scale, int te
     if(mOnlineSession && mOnlineSession->IsConnected() && mOnlineSession->mMatchMode>=0) {
         mode=mOnlineSession->mMatchMode;difficulty=scale=tempo=1;
         buffMult=zombotany=endlessScene=ladder=speedTier=endlessOptions=0;
-        bossFlag=2 | (mOnlineSession->SupportsBossFinale() ? RunState::BOSS_FINALE : 0);zombieBuff=1;firstWave=1;
+        bossFlag=2 | (mOnlineSession->SupportsBossFinale() ? RunState::BOSS_FINALE : 0);zombieBuff=1;firstWave=RunState::RUN_FIRSTWAVE_STD;
+        buffMult=RunRules{RunRules::STANDARD}.BuffByte(0);
     }
     if (!IsOnlineStartAllowed() && !(mOnlineSession && mOnlineSession->GetRole() == NetSession::Role::HOST && mOnlineSession->GetState() == NetSession::State::LISTENING))
     { DoOnlineDialog(); return; }
@@ -123,6 +124,11 @@ void LawnApp::ShowRunPicks()
 {
     KillRunFlowScreen();
     if (!mRunState || !mRunState->HasPendingPick() || !mBoard || !mRunIntroHeld) return;
+    if (mRunState->RandomBuffs() && !mRunState->IsPlantPick()) {
+        // UpdateRunPick settles the batch on the next tick after the last plant.
+        mRunState->Save(mPlayerInfo->mId);
+        return;
+    }
     mRunFlowScreen = std::make_unique<RunFlowScreen>(this, false);
     mRunState->Save(mPlayerInfo->mId);
     mWidgetManager->AddWidget(mRunFlowScreen.get());

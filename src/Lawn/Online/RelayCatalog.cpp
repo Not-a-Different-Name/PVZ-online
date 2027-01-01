@@ -39,10 +39,17 @@ const std::vector<Node>& Catalog(){return Shared().nodes;}
 uint64_t CatalogRevision(){return Shared().revision;}
 bool CatalogCacheWriteFailed(){return Shared().cacheFailed;}
 
+bool VerifySignedBlob(const std::vector<uint8_t>& blob,const uint8_t* key) {
+    if(blob.size()<=64 || !key)return false;
+    const size_t bodySize=blob.size()-64;
+    const auto* signature=blob.data()+bodySize;
+    return CanonicalS(signature+32) && ed25519_verify(signature,blob.data(),bodySize,key);
+}
+
 bool ApplyCatalogBlob(const std::vector<uint8_t>& blob,bool cached) {
     if(blob.size()<90||blob.size()>MAX_CATALOG_BYTES)return false;
     const size_t bodySize=blob.size()-64;const uint8_t* b=blob.data();
-    if(std::memcmp(b,"PVZNODE1",8)||!CanonicalS(b+bodySize+32)||!ed25519_verify(b+bodySize,b,bodySize,catalogKey))return false;
+    if(std::memcmp(b,"PVZNODE1",8)||!VerifySignedBlob(blob,catalogKey))return false;
     NetProto::Reader r(b+8,int(bodySize-8));
     auto u64=[&](){uint64_t low=r.U32();return low|(uint64_t(r.U32())<<32);};
     const uint64_t revision=u64(),expires=u64();const int count=r.U16();

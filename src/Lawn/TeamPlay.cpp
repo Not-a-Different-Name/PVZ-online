@@ -31,8 +31,8 @@ using namespace TeamProgressionView;
 namespace {
 std::map<LawnApp*,std::unique_ptr<TeamPlay>> controllers;
 const char* Names(int id) {
-    const char* zh[]={"军备共享","胜利驰援","跨场火力","战前补给","坚固阵线","快速整备","阳光接力","末位救援","应急维修","借兵增援","全队补给","冰封支援","烈焰支援","装甲支援","逆势反攻"};
-    const char* en[]={"Shared arsenal","Victory relief","Cross-lawn firepower","Battle supplies","Fortified lines","Quick preparation","Sun relay","Last-seat rescue","Emergency repair","Borrowed reinforcements","Team supplies","Ice aid","Flame aid","Armor aid","Counteroffensive"};
+    const char* zh[]={"军备共享","胜利驰援","跨场火力","战前补给","坚固阵线","快速整备","阳光接力","末位救援","应急维修","借兵增援","全队补给","冰封支援","烈焰支援","装甲支援","逆势反攻","终极对决"};
+    const char* en[]={"Shared arsenal","Victory relief","Cross-lawn firepower","Battle supplies","Fortified lines","Quick preparation","Sun relay","Last-seat rescue","Emergency repair","Borrowed reinforcements","Team supplies","Ice aid","Flame aid","Armor aid","Counteroffensive","Final Duel"};
     return id>=0&&id<BUFFS?ModText::Tr(zh[id],en[id]):"";
 }
 std::string Description(int id) {
@@ -51,6 +51,7 @@ std::string Description(int id) {
     case ICE_AID:return ModText::Tr("可以给队友送寒冰菇卡。白天也能立即冰冻。", "Give Ice-shroom cards. Freeze immediately, even by day.");
     case FIRE_AID:return ModText::Tr("可以给队友送辣椒卡。由队友选行使用。", "Give Jalapeno cards. Your teammate chooses the row.");
     case ARMOR_AID:return ModText::Tr("可以给队友送南瓜卡，保护关键植物。", "Give Pumpkin cards to protect key plants.");
+    case FINAL_DUEL:return ModText::Tr("仅一次。当前可用植物的\n兼容词条各加1层，全队\n随机获得4条僵尸强化。", "Owned plant traits +1\n4 random zombie buffs\nOnce per team");
     case COUNTEROFFENSIVE:return ModText::Tr("每有一种已生效的僵尸强化，全队植物伤害额外 +15%。同类强化的层数只计一次。", "Team plant damage +15% for each active zombie buff. Extra stacks of the same buff do not add damage.");
     default:return "";}
 }
@@ -127,6 +128,28 @@ bool TeamPlay::Save(bool lawn) {
     // RunState commits the current lawn with the matching counters and receipts.
     if(!r->Save(app->mPlayerInfo->mId)){notice=ModText::Tr("保存失败，请检查可用空间","Save failed; check available storage");return false;}
     dirty=false;saveTicks=0;return true;
+}
+bool TeamPlay::SaveTeamReward(const Shared& before) {
+    auto* r = app->GetRunState();
+    if (!r) return false;
+    auto& team = r->mTeam;
+    if (before.stacks[FINAL_DUEL] || !team.shared.stacks[FINAL_DUEL] || team.duelClaimed) return Save();
+
+    // Random mode may grant Shared Arsenal and Final Duel in the same draw.
+    if (!r->IsEndless() && team.shared.stacks[ARSENAL])
+        for (const auto& member : Members()) team.shared.plants |= member.plants;
+
+    const auto oldBuffs = r->mBuffs;
+    unsigned char oldEnemies[RunState::RUN_ZOMBIE_BUFF_COUNT];
+    std::copy_n(r->mZombieBuffStacks, RunState::RUN_ZOMBIE_BUFF_COUNT, oldEnemies);
+    r->ApplyFinalDuel(true);
+    if (Save()) return true;
+
+    // The caller restores the shared ballot and stacks before trying again.
+    r->mBuffs = oldBuffs;
+    std::copy_n(oldEnemies, RunState::RUN_ZOMBIE_BUFF_COUNT, r->mZombieBuffStacks);
+    team.duelClaimed = false;
+    return false;
 }
 std::vector<Member> TeamPlay::Members()const {
     std::vector<Member> result;auto*r=app->GetRunState();auto*s=Session();if(!r)return result;
@@ -229,13 +252,17 @@ void TeamPlay::TryBeginBallot() {
     }
     if(!anyReady||members.size()<2)return;
     const auto before=s;
-    if(!s.Begin(r->mLevelIndex,members,r->IsEndless(),uint32_t(Admission::NewId())))return;
+    if (r->RandomBuffs()) {
+        if (!std::all_of(members.begin(), members.end(), [](const Member& m){ return m.rewardsDone; })) return;
+        if (!s.GrantRandom(r->mLevelIndex, members, r->IsEndless(), uint32_t(r->GetLevelSeed()) ^ 0x83e17221u)) return;
+    } else if(!s.Begin(r->mLevelIndex,members,r->IsEndless(),uint32_t(Admission::NewId())))return;
     dirty=true;
-    if(!Save()){s=before;return;}
+    if(!SaveTeamReward(before)){s=before;return;}
+    if (r->RandomBuffs()) QueueGain(before);
     notice.clear();++viewRevision;Broadcast();
 }
 void TeamPlay::PresentVote() {
-    auto*r=app->GetRunState();if(!r||!wantsVote)return;
+    auto*r=app->GetRunState();if(!r||!wantsVote||r->RandomBuffs())return;
     const auto&b=r->mTeam.shared.ballot;
     auto*n=Session();
     if(!b.open&&((n&&n->IsConnected()&&!HasTeammates())||!VoteDue())){
@@ -253,6 +280,16 @@ void TeamPlay::PresentVote() {
 void TeamPlay::QueueGain(const Shared&before) {
     auto*r=app->GetRunState();if(!r||!before.run||before.run!=r->mTeam.shared.run)return;
     const auto&after=r->mTeam.shared;
+    if (r->RandomBuffs()) {
+        std::string gained;
+        for (int id=0;id<BUFFS;++id) if (after.stacks[id]>before.stacks[id]) {
+            if (!gained.empty()) gained += " + ";
+            gained += Names(id);
+            if (after.stacks[id]-before.stacks[id] > 1) gained += " x2";
+        }
+        if (!gained.empty()) pendingGain = ModText::Tr("全队获得：","Team gained: ") + gained;
+        return;
+    }
     for(int id=0;id<BUFFS;++id)if(after.stacks[id]>before.stacks[id]){
         pendingGain=ModText::Tr("全队获得：","Team gained: ")+std::string(Names(id))+" "+
             std::to_string(after.stacks[id])+ModText::Tr("层"," stack(s)");
@@ -406,6 +443,15 @@ void TeamPlay::Handle(const TeamWire::Message&m) {
     if(m.op==TeamWire::SHARED) {
         if(!n||m.src!=n->GetHostSeat()||m.shared.authority!=m.sender||!m.run)return;
         if(s.shared.run&&s.shared.run!=m.run)return;
+        if(s.duelClaimed&&!m.shared.stacks[FINAL_DUEL])return;
+        const bool firstDuel = !s.duelClaimed && m.shared.stacks[FINAL_DUEL];
+        // Only claim the plant side together with a valid authoritative zombie snapshot.
+        const int incomingVote=m.zombieVoted==65535?-1:m.zombieVoted,localVote=r->mZombieVotedLevel==65535?-1:r->mZombieVotedLevel;
+        // An old UI round counter must not block the first reward of a fresh run.
+        const bool beforeVotes = firstDuel && incomingVote < 0 && localVote < 0;
+        const bool syncEnemies = m.level==uint32_t(r->mLevelIndex) && m.attempt==Attempt() && incomingVote>=localVote &&
+            (beforeVotes || incomingVote!=localVote || m.zombieRounds>=app->mZombieVoteRoundsDone);
+        if (firstDuel && !syncEnemies) return;
         if(m.shared.term<s.shared.term||(m.shared.term==s.shared.term&&m.shared.revision<s.shared.revision))return;
         if(s.shared.ballot.open!=m.shared.ballot.open||s.shared.ballot.revision!=m.shared.ballot.revision)++viewRevision;
         if(!m.shared.ballot.open&&page==Page::VOTE&&
@@ -418,9 +464,7 @@ void TeamPlay::Handle(const TeamWire::Message&m) {
             QueueGain(previous);
             dirty = true;
         }
-        const int incomingVote=m.zombieVoted==65535?-1:m.zombieVoted,localVote=r->mZombieVotedLevel==65535?-1:r->mZombieVotedLevel;
-        if(m.level==uint32_t(r->mLevelIndex)&&m.attempt==Attempt()&&incomingVote>=localVote&&
-           (incomingVote!=localVote||m.zombieRounds>=app->mZombieVoteRoundsDone)){
+        if (syncEnemies) {
             for (int i = 0; i < RunState::RUN_ZOMBIE_BUFF_COUNT; ++i) {
                 const auto stacks = RunSpeciesRules::ClampedStacks(i, m.zombieStacks[i]);
                 dirty |= r->mZombieBuffStacks[i] != stacks;
@@ -431,6 +475,8 @@ void TeamPlay::Handle(const TeamWire::Message&m) {
             app->mZombieVoteRoundsDone = m.zombieRounds;
             r->mEndlessVoteRounds = m.zombieRounds;
         }
+        // The host already included all four enemy rolls in this snapshot.
+        if (firstDuel && r->ApplyFinalDuel(false)) { dirty = true; Save(); }
         GrantRelief();
         return;
     }
@@ -602,7 +648,7 @@ void TeamPlay::Update() {
         if(complete){const auto prior=s.shared;
             for(size_t i=0;i<6;++i)if(b.players[i]&&b.votes[i]==-2)b.votes[i]=-1;
             s.shared.Resolve(uint32_t(Admission::NewId()));dirty=true;
-            if(Save()){QueueGain(prior);Broadcast();++viewRevision;if(page==Page::VOTE)TeamPlayUi::Close(app);page=Page::TEAM_EFFECTS;Report();}
+            if(SaveTeamReward(prior)){QueueGain(prior);Broadcast();++viewRevision;if(page==Page::VOTE)TeamPlayUi::Close(app);page=Page::TEAM_EFFECTS;Report();}
             else s.shared=prior;
         }
     }

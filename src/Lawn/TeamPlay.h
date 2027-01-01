@@ -70,6 +70,7 @@ private:
     bool VoteDue()const;
     void TryBeginBallot();
     void PresentVote();
+    bool SaveTeamReward(const TeamProgression::Shared& before);
     void QueueGain(const TeamProgression::Shared&);
     bool Save(bool lawn=false);
     bool BattleCheckpointReady()const;

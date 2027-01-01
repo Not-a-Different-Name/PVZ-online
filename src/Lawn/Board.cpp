@@ -772,9 +772,13 @@ void Board::PickZombieWaves()
 
 		// 闯关的难度阶梯（M4-a）：数量随场景档同乘 ×1.5/场景（血量在 ZombieInitialize 里缩放）。
 		// 乘在旗帜波 ×2.5 之前：旗帜波的总点数也一起吃这个系数。整数乘除，两端逐位一致。
+        // Presets apply scale exactly once, retaining fractional seat multipliers
+        // until the wave budget and cap are computed. Keep old runs reproducible.
+        const RunState* rules = mApp->IsRunMode() ? mApp->GetRunState() : nullptr;
+        const bool combinedScale = rules && (rules->IsNewEndless() || rules->mRules.tier);
 		if (mApp->IsRunMode())
 		{
-			if(!mApp->GetRunState()->IsNewEndless())aZombiePoints = aZombiePoints * mApp->GetRunState()->GetDifficultyPermille() / 1000;
+			if(!combinedScale)aZombiePoints = aZombiePoints * mApp->GetRunState()->GetDifficultyPermille() / 1000;
 		}
 
 		// Seat spawn baseline is capped at x8; start sun and boss seat scaling retain the original curve.
@@ -788,9 +792,9 @@ void Board::PickZombieWaves()
 		// 难度/规模档（无尽选项页对单机就摆这一行）。普通单机局档位恒为标准（×1 恒等）、
 		// 行为逐位不变。
 		int aSpawnPermille = aSeatMult * 1000;
-        if(mApp->IsRunMode() && mApp->GetRunState()->IsNewEndless())
-            aSpawnPermille=EndlessRules::SpawnPermille(aSeatMult,RunState::DiffPermilleFor(mApp->GetRunState()->mDiff),RunState::ScalePermilleFor(mApp->GetRunState()->mScale));
-		if (mApp->IsRunMode() && mApp->GetRunState() != nullptr && !mApp->GetRunState()->IsNewEndless())
+        if(combinedScale)
+            aSpawnPermille=EndlessRules::SpawnPermille(aSeatMult, rules->mRules.tier ? 1000 : RunState::DiffPermilleFor(rules->mDiff), RunState::ScalePermilleFor(rules->mScale));
+		if (mApp->IsRunMode() && mApp->GetRunState() != nullptr && !combinedScale)
 		{
 			aSeatMult = aSeatMult * RunState::DiffPermilleFor(mApp->GetRunState()->mDiff) / 1000;
 			if (aSeatMult < 1) aSeatMult = 1;
@@ -802,7 +806,7 @@ void Board::PickZombieWaves()
 			if (aSeatMult < 1) aSeatMult = 1;
 		}
 
-		if(mApp->IsRunMode() && mApp->GetRunState()->IsNewEndless())
+		if(combinedScale)
             aZombiePoints=std::max(1,(int)((long long)aZombiePoints*mApp->GetRunState()->GetDifficultyPermille()*aSpawnPermille/1000000));
         else aZombiePoints *= aSeatMult;
 
@@ -939,7 +943,7 @@ void Board::PickZombieWaves()
 		// 20×32 = 640 只、高压再 ×2.0 → 1280 只（仍小于数组上限）；非闯关 50×32 = 1600 = 数组上限，正好兜住）；
 		// 非闯关基准 = 原版 50，数组上限 MAX_ZOMBIES_IN_WAVE 按基准×32 留量。
 		int aWaveZombieCap = (mApp->IsRunMode() ? RunState::RUN_WAVE_ZOMBIE_CAP : WAVE_ZOMBIE_CAP_BASE) * aSeatMult;
-		if(mApp->IsRunMode() && mApp->GetRunState()->IsNewEndless())
+		if(combinedScale)
             aWaveZombieCap=std::max(1,RunState::RUN_WAVE_ZOMBIE_CAP*aSpawnPermille/1000);
         // @pvz-online: 高级选项·规模档（批 C）把顺位乘数顶到 ×128（×32 顺位 × ×4 规模）：
 		// 非闯关 50×128 = 6400 会撞 MAX_ZOMBIES_IN_WAVE 的数组上限并触发断言——钳回硬顶
@@ -2736,7 +2740,7 @@ bool Board::CanZombieSpawnOnLevel(ZombieType theZombieType, int theLevel)
 		// @pvz-online: 植物僵尸开关（2026-10-09，MOD_BUILD 35 高级选项）：随 RunState 走，
 		// 房主设、全员对齐（AlignRunToHost 无条件覆盖）——各客户端建场时在这里读到同值。
 		RunState* aRunState = gLawnApp->GetRunState();
-		bool aZombotany = aRunState != nullptr && aRunState->mZombotany != 0;
+		bool aZombotany = aRunState != nullptr && aRunState->PlantZombiesEnabled();
         if (theLevel == 50 && aRunState && aRunState->IsBossFinale())
             return RunZombieAllowedInFinale(theZombieType, aZombotany);
         // Death Surprise unlocks natural Jacks in every run scene; row/budget gates stay below.
@@ -8483,6 +8487,12 @@ void Board::DrawTopRightUI(Graphics* g)
 	}
 }
 
+// Giant Tall-nuts in row one can extend into both controls, even before launch.
+static bool DrawRunControlsOnTop(LawnApp* app)
+{
+    return app->IsRunMode() && app->mGameScene == GameScenes::SCENE_PLAYING;
+}
+
 void Board::DrawUIBottom(Graphics* g)
 {
 	if (mBackground == BackgroundType::BACKGROUND_ZOMBIQUARIUM)
@@ -8531,11 +8541,11 @@ void Board::DrawUIBottom(Graphics* g)
 		}
 	}
 
-	DrawShovel(g);
-	if (!StageHasFog())
-	{
-		DrawTopRightUI(g);
-	}
+    if (!DrawRunControlsOnTop(mApp))
+    {
+        DrawShovel(g);
+        if (!StageHasFog()) DrawTopRightUI(g);
+    }
 }
 
 void Board::DrawUICoinBank(Graphics* g)
@@ -8725,10 +8735,9 @@ void Board::DrawUITop(Graphics* g)
 		mSeedBank->EndDraw(g);
 	}
 
-	if (StageHasFog())
-	{
-		DrawTopRightUI(g);
-	}
+    const bool runControls = DrawRunControlsOnTop(mApp);
+    if (runControls) DrawShovel(g);
+    if (runControls || StageHasFog()) DrawTopRightUI(g);
 
 	if (mTimeStopCounter > 0)
 	{

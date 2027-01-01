@@ -29,7 +29,7 @@ const uint16_t	CONTROL_TYPE_BASE		= 0xF000;
 
 const int	HELLO_PAYLOAD_SIZE		= 6 + NetProto::NAME_SIZE;		// src, dst, u16 version, u16 build, 名字
 const int	HELLO_ACK_PAYLOAD_SIZE	= 7 + NetProto::NAME_SIZE;		// src, dst, u16 version, u16 build, u8 accepted, 名字
-const int	START_LEVEL_PAYLOAD_SIZE = 36 + NetProto::ZOMBIE_BUFF_COUNT;	// src/dst/mode/level/seed/run settings, speed tier, first-wave delay, zombieStacks[9], readyEpoch
+const int	START_LEVEL_PAYLOAD_SIZE = NetProto::START_LEVEL_BYTES;
 const int	START_ACK_PAYLOAD_SIZE	= 3;	// src, dst, u8 accepted
 const int	RUN_GO_PAYLOAD_SIZE		= 2;	// src, dst
 const int	SEEDS_READY_PAYLOAD_SIZE = 7;	// src, dst, u8 ready, u32 generation
@@ -3557,6 +3557,12 @@ bool NetSession::SendStartLevel(uint8_t theGameMode, uint32_t theLevel, int32_t 
 	aMsg.mRunZombieBuff = theRunZombieBuff;
 	aMsg.mRunSpeedTier = theRunSpeedTier;
 	aMsg.mRunFirstWave = theRunFirstWave;
+    if (mMatchMode >= 0 && theRunMode == mMatchMode) {
+        // The deployed relay checks these exact bytes for a matched room.
+        // Both clients expand the fixed standard preset locally (30 seconds).
+        aMsg.mRunBuffMult = 0;
+        aMsg.mRunFirstWave = 1;
+    }
     aMsg.mRunEndlessOptions = theEndlessOptions;
     if (!CrowdRules::Valid(theCrowdRule)) return false;
     aMsg.mRunCrowdRule = theIsRun ? theCrowdRule : CrowdRules::LEGACY;

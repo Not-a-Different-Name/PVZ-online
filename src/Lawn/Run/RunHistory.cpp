@@ -46,7 +46,7 @@ bool Capture(LawnApp* app,Status status) {
     r.joined=1;r.status=status;r.pool=uint16_t(run.mPool.size());r.buffs=uint16_t(run.mBuffs.size());
     int failures=run.mFinaleFailures;for(int n:run.mFailCounts)failures=std::min(1000000000,failures+n);r.failures=uint32_t(failures);
     const int settings[]={run.mMode,run.mEndlessScene,run.mDiff,run.mScale,run.mTempo,run.mZombotany,run.mBuffMult,
-        run.mBossFlag,run.mLadder,run.mZombieBuffMode,run.mSpeedTier,run.mFirstWave,run.mEndlessOptions,0,0};
+        run.mBossFlag,run.mLadder,run.mZombieBuffMode,run.mSpeedTier,run.mFirstWave,run.mEndlessOptions,run.mRules.tier,int(run.RandomBuffs())};
     for(int i=0;i<SETTING_COUNT;++i)r.settings[i]=uint8_t(settings[i]);
     if(app->mOnlineSession && app->mOnlineSession->GetLocalSeat()) {
         r.players=uint8_t(std::max(1,app->mOnlineSession->GetOccupiedSeatCount()));r.seat=app->mOnlineSession->GetLocalSeat();

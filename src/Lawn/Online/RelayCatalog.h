@@ -13,6 +13,7 @@ uint64_t CatalogRevision();
 void SetCatalogCachePath(const std::string& path);
 bool ApplyCatalogBlob(const std::vector<uint8_t>& blob,bool cached=false);
 bool CatalogCacheWriteFailed();
+bool VerifySignedBlob(const std::vector<uint8_t>& blob,const uint8_t* key);
 
 // Several seed sources are queried concurrently with a fixed overall deadline.
 // No discovery work happens during rendering or after a room has been joined.
