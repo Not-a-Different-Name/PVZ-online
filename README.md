@@ -11,7 +11,13 @@ Windows 和 Android 可以一起守草坪。每个人守自己的场地，漏掉
 
 [Windows 模型 CLI · 协议 v2](https://github.com/Not-a-Different-Name/PVZ-online/releases/download/mod124-full-20261229/PvZ-Online-MOD124-Model-CLI-Windows.zip) · [CLI 使用说明](https://github.com/Not-a-Different-Name/PVZ-online/blob/mod124-full-20261229/tools/cli/README.md) · [核对 SHA-256](https://github.com/Not-a-Different-Name/PVZ-online/releases/download/mod124-full-20261229/SHA256SUMS)
 
-更新前请保存退出并备份存档。联机请全队统一使用 **MOD124**。主菜单的「游戏更新」可查看网盘版本和 GitHub 备用入口。网盘标注的 **v0.8.1 修复版** 是另一批文件，下载 MOD124 请使用本页的 GitHub 链接。文件名带「Source code」的压缩包供开发使用。
+更新前请保存退出并备份存档。
+
+**夸克网盘 v0.9**　[Windows 压缩包](https://pan.quark.cn/s/1acdaddd6839) · [安卓压缩包](https://pan.quark.cn/s/d8f9c7f8fc3d)。游戏主菜单也可点「游戏更新」→「重新获取」查看最新链接。
+
+**GitHub 备用下载**　[MOD124 双端发布页](https://github.com/Not-a-Different-Name/PVZ-online/releases/tag/mod124-full-20261229)。联机请全队统一使用同一批客户端，网盘 v0.9 与 GitHub MOD124 的跨包联机兼容性尚未核实。
+
+文件名带「Source code」的压缩包供开发使用。
 
 [Windows 源码](https://github.com/Not-a-Different-Name/PVZ-online/tree/pvz-online) · [Android 独立仓库](https://github.com/Not-a-Different-Name/PVZ-online-android/tree/android-port) · [主仓 Android 分支](https://github.com/Not-a-Different-Name/PVZ-online/tree/android-port)
 
